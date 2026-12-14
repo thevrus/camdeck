@@ -1,13 +1,10 @@
 {
-  "fill": {
-    "linear-gradient": ["srgb:0.21,0.21,0.25,1.00000", "srgb:0.02,0.02,0.03,1.00000"],
-    "orientation": { "start": { "x": 0.5, "y": 0 }, "stop": { "x": 0.5, "y": 1 } }
-  },
+  "fill": { "solid": "srgb:0.04,0.04,0.05,1.00000" },
   "groups": [
     {
-      "layers": [ { "glass": true, "image-name": "lens.png", "name": "lens" } ],
-      "shadow": { "kind": "layer-color", "opacity": 0.6 },
-      "specular": true,
+      "layers": [ { "glass": false, "image-name": "camdeck.png", "name": "camdeck" } ],
+      "shadow": { "kind": "none", "opacity": 0 },
+      "specular": false,
       "translucency": { "enabled": false, "value": 0 }
     }
   ],
