@@ -3,7 +3,11 @@ import Foundation
 /// A capture mode as (size, frame rate). Pure, so format selection is unit-testable.
 public struct VideoMode: Hashable, Sendable {
     public var width: Int, height: Int, fps: Int
-    public init(width: Int, height: Int, fps: Int) { self.width = width; self.height = height; self.fps = fps }
+    /// The system video effects (Portrait, Studio Light, Background) can run in this mode. 4K modes usually can't.
+    public var effects: Bool
+    public init(width: Int, height: Int, fps: Int, effects: Bool = true) {
+        self.width = width; self.height = height; self.fps = fps; self.effects = effects
+    }
     public var id: String { "\(width)x\(height)@\(fps)" }
 }
 
@@ -18,6 +22,11 @@ public enum VideoModeChooser {
             if pa != pb { return pa > pb }
             return a.fps > b.fps
         }
+    }
+
+    /// The default mode: the natural one among modes that keep the system video effects, else among all modes.
+    public static func preferred(_ modes: [VideoMode], minFPS: Int) -> VideoMode? {
+        natural(modes.filter(\.effects), minFPS: minFPS) ?? natural(modes, minFPS: minFPS)
     }
 
     /// Rates offered for one supported range: the common rates inside it plus its max.

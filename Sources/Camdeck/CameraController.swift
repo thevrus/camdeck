@@ -588,6 +588,14 @@ final class CameraController {
         }
     }
 
+    /// The best mode with system video effects, when the current mode has none (e.g. 4K). Nil if effects already work
+    /// or no mode supports them.
+    var effectsFormat: FormatOption? {
+        guard let cur = formats.first(where: { $0.id == selectedFormatID }), !cur.mode.effects else { return nil }
+        let pick = VideoModeChooser.natural(formats.map(\.mode).filter(\.effects), minFPS: 30)
+        return formats.first { $0.id == pick?.id }
+    }
+
     @ObservationIgnored private let mode = ModeKeeper()
     private static func formatKey(_ cam: AVCaptureDevice) -> String { "format." + cam.uniqueID }
 
@@ -866,9 +874,9 @@ final class CameraController {
         }
     }
 
-    /// Highest resolution with a >= minFPS mode; 16:9 preferred; the highest frame rate at that size.
+    /// The mode a camera starts in: the largest that keeps the system video effects, else the largest.
     static func naturalFormat(_ formats: [FormatOption], minFPS: Int) -> FormatOption? {
-        let pick = VideoModeChooser.natural(formats.map { VideoMode(width: $0.width, height: $0.height, fps: $0.fps) }, minFPS: minFPS)
+        let pick = VideoModeChooser.preferred(formats.map(\.mode), minFPS: minFPS)
         return formats.first { $0.id == pick?.id }
     }
 

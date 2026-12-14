@@ -11,6 +11,14 @@ final class VideoEffects {
         let title: String
         let symbol: String
         let on: Bool
+        /// Whether a capture format can run this effect; the Video Effects panel shows it Unavailable otherwise.
+        let supported: KeyPath<AVCaptureDevice.Format, Bool>
+    }
+
+    /// The format runs the camera-processing effects (Portrait, Studio Light, Background). Edge Light is left out:
+    /// it lights the screen, not the picture.
+    nonisolated static func formatSupports(_ f: AVCaptureDevice.Format) -> Bool {
+        f.isPortraitEffectSupported || f.isStudioLightSupported || f.isBackgroundReplacementSupported
     }
 
     static let shared = VideoEffects()
@@ -43,16 +51,16 @@ final class VideoEffects {
     func refresh() {
         var out: [Item] = []
         if #available(macOS 12, *) {
-            out.append(Item(id: "portrait", title: "Portrait", symbol: "person.crop.rectangle", on: AVCaptureDevice.isPortraitEffectEnabled))
+            out.append(Item(id: "portrait", title: "Portrait", symbol: "person.crop.rectangle", on: AVCaptureDevice.isPortraitEffectEnabled, supported: \.isPortraitEffectSupported))
         }
         if #available(macOS 13, *) {
-            out.append(Item(id: "studio", title: "Studio Light", symbol: "lamp.desk", on: AVCaptureDevice.isStudioLightEnabled))
+            out.append(Item(id: "studio", title: "Studio Light", symbol: "lamp.desk", on: AVCaptureDevice.isStudioLightEnabled, supported: \.isStudioLightSupported))
         }
         if #available(macOS 26.2, *) {
-            out.append(Item(id: "edge", title: "Edge Light", symbol: "rectangle.inset.filled", on: AVCaptureDevice.isEdgeLightEnabled))
+            out.append(Item(id: "edge", title: "Edge Light", symbol: "rectangle.inset.filled", on: AVCaptureDevice.isEdgeLightEnabled, supported: \.isEdgeLightSupported))
         }
         if #available(macOS 15, *) {
-            out.append(Item(id: "background", title: "Background", symbol: "photo.on.rectangle", on: AVCaptureDevice.isBackgroundReplacementEnabled))
+            out.append(Item(id: "background", title: "Background", symbol: "photo.on.rectangle", on: AVCaptureDevice.isBackgroundReplacementEnabled, supported: \.isBackgroundReplacementSupported))
         }
         if out.map(\.on) != items.map(\.on) || out.count != items.count { items = out }
     }

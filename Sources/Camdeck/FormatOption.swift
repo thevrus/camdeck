@@ -11,6 +11,8 @@ struct FormatOption: Identifiable, Hashable {
     static func == (a: Self, b: Self) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
 
+    var mode: VideoMode { VideoMode(width: width, height: height, fps: fps, effects: VideoEffects.formatSupports(format)) }
+
     var label: String {
         let res: String
         switch height {

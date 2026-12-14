@@ -204,7 +204,7 @@ struct InspectorView: View {
                     ForEach(resolutions, id: \.self) { Text(resolutionLabel($0)).tag(Optional($0)) }
                 }
                 .disabled(cam.formats.isEmpty)
-                .help("Capture size. Higher resolutions cost more CPU and USB bandwidth.")
+                .help("Capture size. Higher resolutions cost more CPU and USB bandwidth, and 4K usually turns off the system video effects.")
                 Picker("Frame Rate", selection: Binding(get: { selectedFormat?.fps }, set: { fps in
                     if let r = selectedSize, let fps { cam.selectFormat("\(r.w)x\(r.h)@\(fps)") }
                 })) {
@@ -259,21 +259,29 @@ struct InspectorView: View {
     // MARK: Effects
 
     private var effectsSection: some View {
-        fold("Effects", $effectsOpen) {
+        let format = selectedFormat?.format
+        return fold("Effects", $effectsOpen) {
             ForEach(effects.items) { item in
+                let available = format?[keyPath: item.supported] ?? true
                 Button { effects.openSystemPanel() } label: {
                     LabeledContent(item.title) {
                         HStack(spacing: 6) {
-                            Text(item.on ? "On" : "Off").foregroundStyle(.secondary)
+                            Text(!available ? "Unavailable" : item.on ? "On" : "Off").foregroundStyle(.secondary)
                             Image(systemName: "arrow.up.forward").font(.caption).foregroundStyle(.tertiary)
                         }
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Opens the system Video Effects panel, where \(item.title) can be turned on for Camdeck.")
+                .help(available ? "Opens the system Video Effects panel, where \(item.title) can be turned on for Camdeck."
+                      : "\(item.title) isn't available at this resolution. Pick a smaller one to use it.")
             }
-            footnote("Effects are turned on in the system Video Effects panel and apply only to Camdeck.")
+            if let f = cam.effectsFormat, let r = selectedSize {
+                footnote("macOS offers no Portrait, Studio Light or Background at \(resolutionLabel(r)).")
+                Button("Switch to \(f.label) fps") { cam.selectFormat(f.id) }
+            } else {
+                footnote("Effects are turned on in the system Video Effects panel and apply only to Camdeck.")
+            }
         }
     }
 
