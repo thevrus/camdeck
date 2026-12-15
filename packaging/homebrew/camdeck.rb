@@ -1,6 +1,6 @@
 cask "camdeck" do
-  version "0.2.0"
-  sha256 "64a0063ea66b11bb4fb36d54a1b6fea9a60f2898fa69b5b78711c72b26661f52"
+  version "0.4.3"
+  sha256 "ae7da62f6db756b2e74eefc004fc41d4eb9c303a4fb8a891e52d8e894ddaced8"
 
   url "https://github.com/thevrus/camdeck/releases/download/v#{version}/Camdeck.dmg"
   name "Camdeck"
