@@ -1,0 +1,29 @@
+[package]
+name = "camdeck-platform"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+camdeck-core = { path = "../camdeck-core" }
+
+[dev-dependencies]
+# `Permit::for_tests`, so backend unit tests can call `ControlBackend` methods directly.
+camdeck-core = { path = "../camdeck-core", features = ["fake"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    # Only for the compile-time cross-check of our hand-written KS / USB definitions (windows/sys.rs).
+    "Win32_Media_KernelStreaming",
+    "Win32_Devices_Usb",
+] }

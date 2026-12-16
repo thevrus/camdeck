@@ -1,0 +1,10 @@
+[package]
+name = "uvcctl"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+camdeck-core = { path = "../camdeck-core" }
+camdeck-platform = { path = "../camdeck-platform" }

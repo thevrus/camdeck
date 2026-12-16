@@ -1,0 +1,10 @@
+[workspace]
+resolver = "3"
+members = ["crates/camdeck-core", "crates/camdeck-platform", "crates/uvcctl"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+version = "0.1.0"
+# let-chains (1.88); also uses is_none_or (1.82), LazyLock (1.80), repeat_n (1.82).
+rust-version = "1.88"

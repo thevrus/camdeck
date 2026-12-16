@@ -1,0 +1,40 @@
+name: core
+
+# The Rust port of UVCKit for Windows and Linux (core/). It embeds the Swift profiles and reads the Swift
+# test fixtures, so changes to either rerun it.
+on:
+  push:
+    paths:
+      - "core/**"
+      - "Sources/UVCKit/Resources/Profiles/**"
+      - "Tests/UVCKitTests/Fixtures/**"
+      - ".github/workflows/core.yml"
+  pull_request:
+    paths:
+      - "core/**"
+      - "Sources/UVCKit/Resources/Profiles/**"
+      - "Tests/UVCKitTests/Fixtures/**"
+      - ".github/workflows/core.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Test
+        run: cargo test --workspace --all-features
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
