@@ -16,19 +16,14 @@ public struct GenericUVCDriver: CameraDriver {
             .deviceInfo: { dev in StaticDeviceInfo(DeviceInfo(name: dev.name, serial: dev.serialNumber)) },
         ]
         let ct = d.topology.cameraTerminal
-        if ct?.supports(bit: UVCControl.zoomControl.bit) == true {
+        if ct?.supports(bit: UVCControl.zoom.bit) == true {
             out[.zoom] = { dev in try CTZoom(dev) }
         }
-        if ct?.supports(bit: UVCControl.panTiltControl.bit) == true, !quirks.contains(.ctPanTiltIneffective) {
+        if ct?.supports(bit: UVCControl.panTilt.bit) == true, !quirks.contains(.ctPanTiltIneffective) {
             out[.reframe] = { dev in try CTPanTiltReframe(dev) }
         }
         return out
     }
-}
-
-extension UVCControl {
-    public static let zoomControl = all.first { $0.id == "zoom" }!
-    public static let panTiltControl = all.first { $0.id == "pantilt" }!
 }
 
 final class StandardImageControls: ImageControlsCapability, @unchecked Sendable {
@@ -52,12 +47,12 @@ final class CTZoom: ZoomCapability, @unchecked Sendable {
     let rawRange: ClosedRange<Int>
     init(_ dev: UVCDevice) throws {
         self.dev = dev
-        let lo = try dev.read(.zoomControl, .min).first ?? 0, hi = try dev.read(.zoomControl, .max).first ?? 0
+        let lo = try dev.read(.zoom, .min).first ?? 0, hi = try dev.read(.zoom, .max).first ?? 0
         guard hi > lo, lo > 0 else { throw UVCError.io(-3) }
         rawRange = lo ... hi
     }
-    func readRaw() throws -> Int { try dev.read(.zoomControl).first ?? rawRange.lowerBound }
-    func writeRaw(_ raw: Int) throws { try dev.write(.zoomControl, [min(max(raw, rawRange.lowerBound), rawRange.upperBound)]) }
+    func readRaw() throws -> Int { try dev.read(.zoom).first ?? rawRange.lowerBound }
+    func writeRaw(_ raw: Int) throws { try dev.write(.zoom, [min(max(raw, rawRange.lowerBound), rawRange.upperBound)]) }
 }
 
 /// CT pan/tilt absolute (arcsec). Normalized center maps piecewise onto [min, 0] and [0, max] so 0 is
@@ -72,10 +67,10 @@ public final class CTPanTiltReframe: ReframeCapability, @unchecked Sendable {
 
     init(_ dev: UVCDevice) throws {
         self.dev = dev
-        let lo = try dev.read(.panTiltControl, .min), hi = try dev.read(.panTiltControl, .max)
+        let lo = try dev.read(.panTilt, .min), hi = try dev.read(.panTilt, .max)
         guard lo.count == 2, hi.count == 2, hi[0] > lo[0], hi[1] > lo[1] else { throw UVCError.io(-3) }
         pan = lo[0] ... hi[0]; tilt = lo[1] ... hi[1]
-        res = max((try? dev.read(.panTiltControl, .res).first) ?? 1, 1)
+        res = max((try? dev.read(.panTilt, .res).first) ?? 1, 1)
         travel = .fixed(x: Double(max(-pan.lowerBound, pan.upperBound)) / Self.panArcsecPerFrame,
                         y: Double(max(-tilt.lowerBound, tilt.upperBound)) / Self.tiltArcsecPerFrame)
     }
@@ -91,7 +86,7 @@ public final class CTPanTiltReframe: ReframeCapability, @unchecked Sendable {
     }
 
     public func read(zoomFactor: Double) throws -> CGPoint {
-        let v = try dev.read(.panTiltControl)
+        let v = try dev.read(.panTilt)
         guard v.count == 2 else { throw UVCError.io(-1) }
         // UVC tilt is positive up; reframe y is positive down.
         return CGPoint(x: Self.fromRaw(v[0], pan), y: -Self.fromRaw(v[1], tilt))
@@ -99,6 +94,6 @@ public final class CTPanTiltReframe: ReframeCapability, @unchecked Sendable {
 
     public func write(_ center: CGPoint, zoomFactor: Double) throws {
         func snap(_ v: Int) -> Int { Int((Double(v) / Double(res)).rounded()) * res }
-        try dev.write(.panTiltControl, [snap(Self.toRaw(center.x, pan)), snap(Self.toRaw(-center.y, tilt))])
+        try dev.write(.panTilt, [snap(Self.toRaw(center.x, pan)), snap(Self.toRaw(-center.y, tilt))])
     }
 }

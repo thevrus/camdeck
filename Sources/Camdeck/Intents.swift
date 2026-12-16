@@ -17,7 +17,7 @@ struct ApplyPresetIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        send(.preset(name))
+        send(URLCommand(command: .preset(name), camera: nil))
         return .result()
     }
 }
@@ -28,7 +28,7 @@ struct ResetViewIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        send(.resetView)
+        send(URLCommand(command: .reset(.view), camera: nil))
         return .result()
     }
 }
@@ -39,7 +39,7 @@ struct ResetImageIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        send(.resetImage)
+        send(URLCommand(command: .reset(.image), camera: nil))
         return .result()
     }
 }

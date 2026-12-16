@@ -173,8 +173,6 @@ final class DriverTests: XCTestCase {
         XCTAssertEqual(hue.decode([0xF1, 0xFF]), [-15])
         XCTAssertEqual(hue.decode(hue.encode([15])), [15])
         XCTAssertEqual(hue.decode(hue.encode([0])), [0])
-        let pt = UVCControl.all.first { $0.id == "pantilt" }!
-        XCTAssertEqual(pt.decode(pt.encode([-522_000, 360_000])), [-522_000, 360_000])
         let contrast = UVCControl.all.first { $0.id == "contrast" }!
         XCTAssertEqual(contrast.decode([0xFF, 0xFF]), [65535], "unsigned controls do not sign-extend")
     }

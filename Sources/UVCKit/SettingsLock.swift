@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import Observation
 
@@ -23,7 +22,6 @@ public final class SettingsLock {
         }
     }
     public private(set) var lastReassert: Date?
-    public private(set) var reassertCount = 0
 
     @ObservationIgnored private var snapshot: CameraSettings?
     @ObservationIgnored private let defaults: UserDefaults
@@ -32,46 +30,36 @@ public final class SettingsLock {
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let debounce: Duration
     @ObservationIgnored private let eventDelays: [Duration]
-    @ObservationIgnored private let minCheckGap: TimeInterval
     @ObservationIgnored private let capture: () -> CameraSettings
     @ObservationIgnored private let applySettings: (CameraSettings) -> Int
     @ObservationIgnored private let read: ([String]) async -> [String: [Int]]
     @ObservationIgnored private let write: (String, [Int]) -> Void
     /// Closure so auto framing (another feature) can veto zoom/pan/tilt handling.
     @ObservationIgnored public var isAutoFramingActive: () -> Bool
-    @ObservationIgnored private var lastCheck: Date?
     @ObservationIgnored private var debounceTask: Task<Void, Never>?
     @ObservationIgnored private(set) var eventChecks: Task<Void, Never>?
     /// Test hook: replaces the wall-clock wait for each camera-start check; gets that check's offset from the start event.
     @ObservationIgnored var eventSleep: ((Duration) async throws -> Void)?
-    @ObservationIgnored private nonisolated(unsafe) var observer: NSObjectProtocol?
 
     /// - capture: current settings (CameraController.captureSettings).
     /// - apply: diff-apply, returns number of writes (CameraController.apply).
     /// - read: reads the given standard control ids from the device (one USB request each); missing = unreadable.
     /// - write: writes one standard control through the throttled setter (CameraController.set).
     public init(uniqueID: String, defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init,
-                debounce: Duration = .seconds(1), eventDelays: [Duration] = [.seconds(2), .seconds(6)], minCheckGap: TimeInterval = 10,
-                observeAppActivation: Bool = true,
+                debounce: Duration = .seconds(1), eventDelays: [Duration] = [.seconds(2), .seconds(6)],
                 capture: @escaping () -> CameraSettings, apply: @escaping (CameraSettings) -> Int,
                 read: @escaping ([String]) async -> [String: [Int]], write: @escaping (String, [Int]) -> Void,
                 isAutoFramingActive: @escaping () -> Bool = { false }) {
         self.defaults = defaults; self.now = now; self.debounce = debounce; self.eventDelays = eventDelays
-        self.minCheckGap = minCheckGap; self.capture = capture; self.applySettings = apply; self.read = read
+        self.capture = capture; self.applySettings = apply; self.read = read
         self.write = write; self.isAutoFramingActive = isAutoFramingActive
         enabledKey = "settingsLock.enabled.\(uniqueID)"
         snapshotKey = "settingsLock.snapshot.\(uniqueID)"
         isEnabled = defaults.bool(forKey: enabledKey)
         if let d = defaults.data(forKey: snapshotKey) { snapshot = try? JSONDecoder().decode(CameraSettings.self, from: d) }
-        if observeAppActivation {
-            observer = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in await self?.appDidBecomeActive() }
-            }
-        }
     }
 
     deinit {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
         eventChecks?.cancel(); debounceTask?.cancel()
     }
 
@@ -101,7 +89,6 @@ public final class SettingsLock {
     /// (b) App became active: read every snapshot control (<= 20 requests), fix drift, then diff-apply the rest.
     public func appDidBecomeActive() async {
         guard isEnabled, let s = snapshot, debounceTask == nil else { return }
-        lastCheck = now()
         let ids = Array(readableIDs(s, only: nil).prefix(20))
         var n = await fixDrift(s, ids: ids)
         guard isEnabled, debounceTask == nil else { record(n); return }
@@ -110,8 +97,8 @@ public final class SettingsLock {
     }
 
     /// (c) Another app started using the camera: schedules drift checks at each `eventDelays` offset from now
-    /// (default +2 s, +6 s). They bypass `minCheckGap`. A newer start event replaces the pending ones; they are
-    /// also cancelled on disable and `userDidChange()`.
+    /// (default +2 s, +6 s). A newer start event replaces the pending ones; they are also cancelled on disable
+    /// and `userDidChange()`.
     public func cameraStartedElsewhere() {
         guard isEnabled else { return }
         eventChecks?.cancel()
@@ -122,44 +109,33 @@ public final class SettingsLock {
             for d in delays {
                 if let sleep { try? await sleep(d) } else { try? await clock.sleep(until: start + d) }
                 guard !Task.isCancelled, let self else { return }
-                await self.verify(force: true)
+                await self.checkDrift()
                 guard !Task.isCancelled else { return }
             }
         }
     }
 
-    /// Drift check: reads <= 11 controls, rewrites only the drifted ones. Safe to call often;
-    /// calls closer than `minCheckGap` are ignored.
-    public func verify() async { await verify(force: false) }
-
-    /// `force` skips the `minCheckGap` throttle (used by the camera-start checks).
-    func verify(force: Bool) async {
+    /// Reads <= 11 drift-prone controls and rewrites only the drifted ones.
+    private func checkDrift() async {
         guard isEnabled, let s = snapshot, debounceTask == nil else { return }
-        let t = now()
-        if !force, let last = lastCheck, t.timeIntervalSince(last) < minCheckGap { return }
-        lastCheck = t
-        let ids = readableIDs(s, only: Self.verifiedControlIDs + (isAutoFramingActive() ? [] : ["zoom", "pantilt"]))
-        record(await fixDrift(s, ids: ids))
+        record(await fixDrift(s, ids: readableIDs(s, only: Self.verifiedControlIDs + ["zoom", "pantilt"])))
     }
 
     // MARK: Internals
 
     private func filtered(_ s: CameraSettings) -> CameraSettings { isAutoFramingActive() ? s.withoutView() : s }
 
-    /// Ids present in the snapshot, minus controls that legitimately move on their own (auto modes) and view controls under auto framing.
+    /// Ids present in the snapshot, minus controls an auto toggle in the snapshot drives and view controls under auto framing.
     private func readableIDs(_ s: CameraSettings, only: [String]?) -> [String] {
-        let aeAuto = s.value(of: "ae-mode")?.first.map(UVCControl.isAutoExposure) ?? false
-        let wbAuto = s.value(of: "wb-auto")?.first.map { $0 != 0 } ?? false
-        let afAuto = s.value(of: "focus-auto")?.first.map { $0 != 0 } ?? false
         var ids = Set(s.controls.keys)
         if s.zoom != nil { ids.insert("zoom") }
         if s.pan != nil, s.tilt != nil { ids.insert("pantilt") }
         if let only { ids.formIntersection(only) }
         if isAutoFramingActive() { ids.subtract(["zoom", "pantilt"]) }
-        if aeAuto { ids.remove("exposure") }
-        if wbAuto { ids.remove("wb-temp") }
-        if afAuto { ids.remove("focus") }
-        return ids.sorted()
+        return ids.filter { id in
+            guard let gate = UVCControl.byID[id]?.autoGate, let v = s.value(of: gate)?.first else { return true }
+            return !UVCControl.isAutoOn(gate, v)
+        }.sorted()
     }
 
     private func fixDrift(_ s: CameraSettings, ids: [String]) async -> Int {
@@ -178,7 +154,6 @@ public final class SettingsLock {
     private func record(_ writes: Int) {
         guard writes > 0 else { return }
         lastReassert = now()
-        reassertCount += 1
     }
 
     private func saveSnapshot() {

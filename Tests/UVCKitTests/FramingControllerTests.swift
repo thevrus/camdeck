@@ -4,7 +4,7 @@ import XCTest
 
 /// Tiny digital-PTZ camera: true subject in 1x frame coords, output = crop by zoom/pan/tilt.
 struct SimCamera {
-    var kPan: Double, kTilt: Double   // arcsec per output unit at 1x (same meaning as Tuning)
+    var kPan: Double, kTilt: Double   // pan/tilt units per output frame at 1x (same meaning as Tuning.panPerFrame)
     var subject: CGRect               // 1x normalized, top-left
     var latencySteps = 2
     var queue: [PTZ] = []
@@ -14,7 +14,7 @@ struct SimCamera {
         queue.append(live)
         let p = queue.count > latencySteps ? queue.removeFirst() : queue[0]
         let z = Double(p.zoom) / 100
-        // Crop center in 1x coords; content moves by zoom/K per arcsec.
+        // Crop center in 1x coords; content moves by zoom/K per pan unit.
         let cx = 0.5 - Double(p.pan) / kPan, cy = 0.5 - Double(p.tilt) / kTilt
         let x = (Double(subject.minX) - cx) * z + 0.5, y = (Double(subject.minY) - cy) * z + 0.5
         let r = CGRect(x: x, y: y, width: Double(subject.width) * z, height: Double(subject.height) * z)
@@ -24,10 +24,10 @@ struct SimCamera {
 }
 
 final class FramingControllerTests: XCTestCase {
-    let ranges = PTZRanges.link2C
+    let ranges = PTZRanges(zoom: 100 ... 400, pan: -522_000 ... 522_000, tilt: -324_000 ... 360_000, panTiltRes: 3600)
     func panTuning() -> FramingController.Tuning {
         var t = FramingController.Tuning()
-        t.panTiltEnabled = true; t.panArcsecPerUnit = -300_000; t.tiltArcsecPerUnit = 200_000
+        t.travel = .digitalCrop(scaleX: 0.3, scaleY: 0.2, inset: 0); t.panPerFrame = -300_000; t.tiltPerFrame = 200_000
         return t
     }
 
@@ -88,7 +88,7 @@ final class FramingControllerTests: XCTestCase {
     }
 
     func testPanTiltDisabledIsZoomOnly() {
-        var c = FramingController() // Link 2C defaults: pan/tilt have no effect on this camera
+        var c = FramingController() // no travel: pan/tilt disabled
         let cur = PTZ(zoom: 200, pan: 0, tilt: 0)
         var out = cur
         for _ in 0 ..< 5 { out = c.update(box: CGRect(x: 0.05, y: 0.3, width: 0.2, height: 0.3), current: cur, ranges: ranges, mode: .medium, dt: 0.1) }
@@ -133,7 +133,7 @@ final class FramingControllerTests: XCTestCase {
 /// Same closed loop in normalized reframe units with the Link 2C's measured travel.
 final class ReframeFramingTests: XCTestCase {
     func testLink2CReframeLoopConvergesWithoutOscillation() {
-        var c = FramingController(tuning: ReframeUnits.tuning(travel: Link2CReframeMapping.travel))
+        var c = FramingController(tuning: FramingController.Tuning(travel: Link2CReframeMapping.travel))
         let ranges = ReframeUnits.ranges(maxZoomFactor: 4)
         // Subject left of center; content moves by -offset (view right = content left).
         var sim = SimCamera(kPan: -1_000_000, kTilt: -1_000_000, subject: CGRect(x: 0.25, y: 0.3, width: 0.16, height: 0.22))

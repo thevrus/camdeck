@@ -28,6 +28,23 @@ public enum CameraCommand: Equatable, Sendable {
 
     public static let framingModes = ["off", "close", "medium", "wide"]
 
+    /// What part of the camera a command touches; the assistant uses it to see which parts of a request are done.
+    public enum Kind: Sendable { case look, zoom, move, format, framing, preset, reset, mirror, lock }
+
+    public var kind: Kind {
+        switch self {
+        case .look: .look
+        case .zoom: .zoom
+        case .move: .move
+        case .format: .format
+        case .autoFraming: .framing
+        case .preset, .savePreset: .preset
+        case .reset: .reset
+        case .mirror: .mirror
+        case .keepSettings: .lock
+        }
+    }
+
     /// Keyword fallback for the common requests. Several commands can come from one sentence
     /// ("warmer and zoom in"). `presets` and `resolutions` are the names available right now.
     public static func parse(_ text: String, presets: [String] = [], resolutions: [String] = []) -> [CameraCommand] {
@@ -72,12 +89,8 @@ public enum CameraCommand: Equatable, Sendable {
         if (dx != 0 || dy != 0), has("move", "pan", "tilt", "shift", "nudge", "view", "frame", "camera", "point", "aim") { out.append(.move(dx: dx, dy: dy)) }
 
         // Format
-        var res: String? = nil
-        for r in resolutions where t.contains(" \(r.lowercased()) ") { res = r; break }
-        if res == nil, has("4k", "uhd", "2160p") { res = "4K" }
-        if res == nil, has("1440p", "qhd") { res = "1440p" }
-        if res == nil, has("1080p", "1080", "full hd", "fhd") { res = "1080p" }
-        if res == nil, has("720p", "720", "hd") { res = "720p" }
+        var res = resolutions.first { t.contains(" \($0.lowercased().replacingOccurrences(of: "×", with: "x")) ") }
+        for (name, words) in VideoMode.resolutionWords where res == nil && words.contains(where: { has($0) }) { res = name }
         let fps = lower.firstMatch(of: #/(\d+)\s*(?:fps|frames|hz)\b/#).flatMap { Int($0.1) }
         if res != nil || fps != nil { out.append(.format(resolution: res, fps: fps)) }
 
@@ -93,10 +106,10 @@ public enum CameraCommand: Equatable, Sendable {
         if has("keep", "lock", "protect") && has("settings", "setting") { out.append(.keepSettings(!has("off", "stop", "unlock", "dont", "do not"))) }
         if has("unlock") && has("settings") { out.append(.keepSettings(false)) }
 
-        let presetMatched = out.contains { if case .preset = $0 { return true } else { return false } }
+        let presetMatched = out.contains { if case .preset = $0 { true } else { false } }
         if !presetMatched, let look = LookAdjustment.parse(text) {
             // "lighter" after "zoom" words etc. is still an image request; a bare "reset" is not.
-            if !out.contains(where: { if case .reset = $0 { return true } else { return false } }) || !words.allSatisfy({ ["reset", "restore", "the", "image", "picture", "colors", "view", "everything", "all", "to", "default", "defaults", "normal", "natural"].contains($0) }) {
+            if !out.contains(where: { $0.kind == .reset }) || !words.allSatisfy({ ["reset", "restore", "the", "image", "picture", "colors", "view", "everything", "all", "to", "default", "defaults", "normal", "natural"].contains($0) }) {
                 out.append(.look(look))
             }
         }

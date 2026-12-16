@@ -8,121 +8,17 @@ import UVCKit
 @MainActor
 enum CameraAgent {
     /// Nil when the on-device model can be used; otherwise a short reason for the UI.
-    static var unavailableReason: String? { LookAssistant.unavailableReason }
+    static var unavailableReason: String? {
+        switch SystemLanguageModel.default.availability {
+        case .available: return nil
+        case .unavailable(.appleIntelligenceNotEnabled): return "Turn on Apple Intelligence in System Settings for free-form requests."
+        case .unavailable(.deviceNotEligible): return "This Mac cannot run Apple Intelligence; only simple requests work."
+        case .unavailable(.modelNotReady): return "Apple Intelligence is still downloading; only simple requests work for now."
+        case .unavailable: return "Apple Intelligence is unavailable; only simple requests work."
+        }
+    }
     /// Toast when neither the model nor the parser found anything to do.
     private static let nothingDone = "Couldn't tell what to do"
-
-    // MARK: Execute
-
-    /// Carries out one command. Returns a short past-tense description, or a reason it could not.
-    static func perform(_ c: CameraCommand, on cam: CameraController) async -> String {
-        switch c {
-        case .look(let adj):
-            return await cam.applyLook(adj)
-        case .zoom(let z):
-            guard let st = cam.state("zoom"), st.canSet else { return "This camera cannot zoom." }
-            let range = cam.zoomFactorRange
-            let target: Double
-            switch z {
-            case .factor(let f): target = f
-            case .widest: target = range.lowerBound
-            case .closest: target = range.upperBound
-            case .step(let n):
-                let step = (range.upperBound - range.lowerBound) / 8
-                target = cam.zoomFactor + Double(n) * step
-            }
-            let f = min(max(target, range.lowerBound), range.upperBound)
-            cam.setZoomFactor(f)
-            return "Zoom \(String(format: "%.1f", f))×"
-        case .move(let dx, let dy):
-            guard let r = cam.reframe else { return "This camera cannot move its view." }
-            guard r.canMove else { return "Zoom in first; the view cannot move at 1×." }
-            cam.setReframe(center: CGPoint(x: r.center.x + dx, y: r.center.y + dy))
-            return "View moved"
-        case .format(let res, let fps):
-            let cur = cam.formats.first { $0.id == cam.selectedFormatID }
-            let wantRes = res.map { resolutionKey($0) }
-            // No resolution named: stay at the current size.
-            var candidates = cam.formats.filter { f in
-                if let wantRes { return resolutionKey(for: f) == wantRes }
-                if let cur { return f.width == cur.width && f.height == cur.height }
-                return true
-            }
-            if candidates.isEmpty { return "No \(res ?? "") mode on this camera." }
-            if let fps {
-                let withFPS = candidates.filter { abs($0.fps - fps) <= 1 }
-                if withFPS.isEmpty { return "No \(fps) fps mode\(res.map { " at \($0)" } ?? "")." }
-                candidates = withFPS
-            } else if let cur, candidates.contains(where: { $0.fps == cur.fps }) {
-                candidates = candidates.filter { $0.fps == cur.fps }
-            } else if candidates.contains(where: { $0.fps == 30 }) {
-                candidates = candidates.filter { $0.fps == 30 }
-            }
-            // Highest resolution, then highest fps among what is left.
-            guard let pick = candidates.max(by: { ($0.height, $0.fps) < ($1.height, $1.fps) }) else { return "No such mode." }
-            cam.selectFormat(pick.id)
-            return pick.label
-        case .autoFraming(let mode):
-            guard let m = AutoFramingMode(rawValue: mode.lowercased()) else { return "Unknown framing mode." }
-            if m != .off, !cam.canAutoFrame { return "This camera cannot auto frame." }
-            cam.autoFraming = m
-            return m == .off ? "Auto framing off" : "Following you (\(m.title.lowercased()))"
-        case .preset(let name):
-            guard let store = cam.presets else { return "No camera." }
-            guard let p = store.items.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })
-                    ?? store.items.first(where: { $0.name.lowercased().contains(name.lowercased()) }) else {
-                return "No preset named \(name)."
-            }
-            store.apply(p.id)
-            return "Applied \(p.name)"
-        case .savePreset(let name):
-            guard let store = cam.presets else { return "No camera." }
-            let p = store.save(name: name ?? store.defaultName)
-            return "Saved as \(p.name)"
-        case .reset(let what):
-            switch what {
-            case .view: cam.resetView(); return "View reset"
-            case .image: cam.resetImage(); return "Image reset"
-            case .all: cam.restoreDefaults(); return "Settings reset"
-            }
-        case .mirror(let on):
-            cam.mirrored = on
-            return on ? "Mirror on" : "Mirror off"
-        case .keepSettings(let on):
-            guard let lock = cam.settingsLock else { return "No camera." }
-            lock.isEnabled = on
-            return on ? "Keeping your settings" : "Settings unlocked"
-        }
-    }
-
-    /// "4K", "1440p", "1080p", "720p" or "WxH": the names the parser and the model use.
-    static func resolutionKey(for f: FormatOption) -> String {
-        switch f.height {
-        case 2160...: "4K"
-        case 1440: "1440p"
-        case 1080: "1080p"
-        case 720: "720p"
-        default: "\(f.width)x\(f.height)"
-        }
-    }
-    private static func resolutionKey(_ s: String) -> String {
-        let l = s.lowercased().replacingOccurrences(of: " ", with: "")
-        if l.hasPrefix("4k") || l == "2160p" || l == "2160" || l == "uhd" { return "4K" }
-        if l == "1440" || l == "1440p" || l == "qhd" { return "1440p" }
-        if l == "1080" || l == "1080p" || l == "fullhd" || l == "fhd" { return "1080p" }
-        if l == "720" || l == "720p" || l == "hd" { return "720p" }
-        // "1920x1080" and the like: key by height, same as resolutionKey(for:).
-        if let m = l.firstMatch(of: #/^(\d+)x(\d+)$/#), let w = Int(m.1), let h = Int(m.2) {
-            switch h { case 2160...: return "4K"; case 1440: return "1440p"; case 1080: return "1080p"; case 720: return "720p"; default: return "\(w)x\(h)" }
-        }
-        return l.hasSuffix("p") ? l : l + "p"
-    }
-
-    static func resolutions(of cam: CameraController) -> [String] {
-        var seen: [String] = []
-        for f in cam.formats { let k = resolutionKey(for: f); if !seen.contains(k) { seen.append(k) } }
-        return seen
-    }
 
     // MARK: Run
 
@@ -134,15 +30,15 @@ enum CameraAgent {
         let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !request.isEmpty else { return false }
         let id = cam.selectedID
-        let before = UndoExtras(framing: cam.autoFraming, mirrored: cam.mirrored, center: cam.reframe?.center)
-        let beforeSettings = cam.captureSettings()
-        let parsed = CameraCommand.parse(request, presets: cam.presets?.items.map(\.name) ?? [], resolutions: resolutions(of: cam))
+        let before = LookUndo(settings: cam.captureSettings(), framing: cam.autoFraming, mirrored: cam.mirrored,
+                              center: cam.controls.reframe?.center)
+        let parsed = CameraCommand.parse(request, presets: cam.controls.presets?.items.map(\.name) ?? [], resolutions: cam.resolutionNames)
         var done: [String] = []
-        var covered: Set<String> = []
+        var covered: Set<CameraCommand.Kind> = []
         var failure: String?
         if unavailableReason == nil {
             let w = takeSession(for: cam)
-            let aboutThePicture = parsed.isEmpty || parsed.contains { kind(of: $0) == "look" }
+            let aboutThePicture = parsed.isEmpty || parsed.contains { $0.kind == .look }
             do {
                 try await respond(w.session, to: request, on: cam, withPicture: aboutThePicture)
             } catch {
@@ -156,17 +52,16 @@ enum CameraAgent {
         // The model tends to make one tool call per request. The keyword parser fills in the parts of a
         // compound request ("warmer and zoom in") it did not cover, and takes over entirely when it failed.
         // A preset is a look of its own, and a reset or preset after the model's look would wipe it.
-        if covered.contains("preset") { covered.insert("look") }
-        if covered.contains("look") { covered.formUnion(["reset", "preset"]) }
-        let cmds = parsed.sorted { fillOrder(kind(of: $0)) < fillOrder(kind(of: $1)) }   // reset and preset before adjustments
-        for c in cmds where !covered.contains(kind(of: c)) { done.append(await perform(c, on: cam)) }
+        if covered.contains(.preset) { covered.insert(.look) }
+        if covered.contains(.look) { covered.formUnion([.reset, .preset]) }
+        let cmds = parsed.sorted { fillOrder($0.kind) < fillOrder($1.kind) }   // reset and preset before adjustments
+        for c in cmds where !covered.contains(c.kind) { done.append(await cam.perform(c)) }
         done.removeAll(where: \.isEmpty)
         if done.isEmpty {
             cam.showToast(failure ?? nothingDone)
             return false
         }
-        cam.lookUndo = beforeSettings
-        cam.undoExtras = before
+        cam.lookUndo = before
         cam.showToast(done.joined(separator: " · "))
         return true
     }
@@ -218,7 +113,7 @@ enum CameraAgent {
         }
     }
 
-    private static func fillOrder(_ kind: String) -> Int { ["reset": 0, "preset": 1].first { $0.key == kind }?.value ?? 2 }
+    private static func fillOrder(_ kind: CameraCommand.Kind) -> Int { kind == .reset ? 0 : kind == .preset ? 1 : 2 }
 
     // MARK: Session
 
@@ -256,12 +151,12 @@ enum CameraAgent {
 
     private static func instructions(for cam: CameraController) -> String {
         var lines = ["You operate a webcam app. Carry out the request with the tools, then answer in at most six words."]
-        let res = resolutions(of: cam)
+        let res = cam.resolutionNames
         if !res.isEmpty {
             let fps = Set(cam.formats.map(\.fps)).sorted()
             lines.append("Resolutions: \(res.joined(separator: ", ")). Frame rates: \(fps.map(String.init).joined(separator: ", ")).")
         }
-        if let names = cam.presets?.items.map(\.name), !names.isEmpty { lines.append("Presets: \(names.joined(separator: ", ")).") }
+        if let names = cam.controls.presets?.items.map(\.name), !names.isEmpty { lines.append("Presets: \(names.joined(separator: ", ")).") }
         let controls = imageControls(of: cam)
         if !controls.isEmpty {
             lines.append("Image controls:")
@@ -272,27 +167,27 @@ enum CameraAgent {
     }
 
     private static func imageControls(of cam: CameraController) -> [UVCControlState] {
-        cam.states.filter { $0.canSet && LookAdjustment.imageControls.contains($0.id) }
+        cam.controls.states.filter { $0.canSet && LookAdjustment.imageControls.contains($0.id) }
     }
 
     /// "Now: brightness 40%, wb-temp auto, …": where each image control sits in its range. "auto" while the camera
     /// sets it itself (the cached value is stale then).
     private static func positions(on cam: CameraController) -> String {
         let parts = imageControls(of: cam).map { st in
-            if cam.isAutoOwned(st.id) { return "\(st.id) auto" }
-            return LookAdjustment.level(of: st, current: cam.value(st.id).first).map { "\(st.id) \(Int(($0 * 100).rounded()))%" } ?? st.id
+            if cam.controls.isAutoOwned(st.id) { return "\(st.id) auto" }
+            return LookAdjustment.level(of: st, current: cam.controls.value(st.id).first).map { "\(st.id) \(Int(($0 * 100).rounded()))%" } ?? st.id
         }
         return parts.isEmpty ? "" : "Now: " + parts.joined(separator: ", ") + "."
     }
 
     private static func tools(for cam: CameraController, log: ToolLog) -> [any Tool] {
         var t: [any Tool] = [AdjustImageTool(cam: cam, log: log), BlackAndWhiteTool(cam: cam, log: log), NaturalTool(cam: cam, log: log), ResetTool(cam: cam, log: log), MirrorTool(cam: cam, log: log)]
-        if cam.state("zoom") != nil { t.append(ZoomTool(cam: cam, log: log)) }
-        if cam.reframe != nil { t.append(MoveViewTool(cam: cam, log: log)) }
+        if cam.controls.state("zoom") != nil { t.append(ZoomTool(cam: cam, log: log)) }
+        if cam.controls.reframe != nil { t.append(MoveViewTool(cam: cam, log: log)) }
         if cam.formats.count > 1 { t.append(FormatTool(cam: cam, log: log)) }
-        if cam.canAutoFrame { t.append(AutoFramingTool(cam: cam, log: log)) }
-        if cam.presets != nil { t.append(PresetTool(cam: cam, log: log)); t.append(SavePresetTool(cam: cam, log: log)) }
-        if cam.settingsLock != nil { t.append(KeepSettingsTool(cam: cam, log: log)) }
+        if cam.controls.canAutoFrame { t.append(AutoFramingTool(cam: cam, log: log)) }
+        if cam.controls.presets != nil { t.append(PresetTool(cam: cam, log: log)); t.append(SavePresetTool(cam: cam, log: log)) }
+        if cam.controls.settingsLock != nil { t.append(KeepSettingsTool(cam: cam, log: log)) }
         return t
     }
 
@@ -300,30 +195,15 @@ enum CameraAgent {
     /// compound-request fill-in are built from it.
     actor ToolLog {
         var entries: [String] = []
-        var kinds: Set<String> = []
-        func add(_ s: String, kind: String) { entries.append(s); kinds.insert(kind) }
-    }
-
-    /// Coarse kind of a command, to tell whether the model already handled that part of a request.
-    static func kind(of c: CameraCommand) -> String {
-        switch c {
-        case .look: "look"
-        case .zoom: "zoom"
-        case .move: "move"
-        case .format: "format"
-        case .autoFraming: "framing"
-        case .preset, .savePreset: "preset"
-        case .reset: "reset"
-        case .mirror: "mirror"
-        case .keepSettings: "lock"
-        }
+        var kinds: Set<CameraCommand.Kind> = []
+        func add(_ s: String, kind: CameraCommand.Kind) { entries.append(s); kinds.insert(kind) }
     }
 
     // MARK: Tools (thin: build a CameraCommand, run it on the main actor, report back to the model)
 
     private static func execute(_ c: CameraCommand, _ cam: CameraController, _ log: ToolLog) async -> String {
-        let r = await perform(c, on: cam)
-        await log.add(r, kind: kind(of: c))
+        let r = await cam.perform(c)
+        await log.add(r, kind: c.kind)
         return r
     }
 

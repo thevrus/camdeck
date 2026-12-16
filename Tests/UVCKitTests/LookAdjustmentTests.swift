@@ -33,9 +33,9 @@ final class LookAdjustmentTests: XCTestCase {
     }
 
     func testAutoGate() {
-        XCTAssertEqual(LookAdjustment.autoGate(for: "wb-temp"), "wb-auto")
-        XCTAssertEqual(LookAdjustment.autoGate(for: "gain"), "ae-mode")
-        XCTAssertNil(LookAdjustment.autoGate(for: "brightness"))
+        XCTAssertEqual(UVCControl.byID["wb-temp"]?.autoGate, "wb-auto")
+        XCTAssertEqual(UVCControl.byID["gain"]?.autoGate, "ae-mode")
+        XCTAssertNil(UVCControl.byID["brightness"]?.autoGate)
     }
 
     func testManualWhiteBalanceTurnsAutoOff() {

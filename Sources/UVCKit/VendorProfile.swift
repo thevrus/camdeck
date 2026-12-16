@@ -305,10 +305,6 @@ public struct DeviceProfile: Codable, Sendable, Equatable {
 
     public func control(_ id: String) -> ProfileControl? { controls.first { $0.id == id } }
 
-    public func isForbidden(unitGUID: String, selector: Int) -> Bool {
-        forbiddenSelectors.contains { guid(for: $0.unit) == unitGUID.lowercased() && $0.selector == selector }
-    }
-
     public struct ValidationError: Error, CustomStringConvertible {
         public let description: String
     }
@@ -356,6 +352,13 @@ public struct DeviceProfile: Codable, Sendable, Equatable {
     }
 }
 
+/// ~/Library/Application Support/Camdeck: presets, user profiles.
+public enum AppSupport {
+    public static var directory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Camdeck", isDirectory: true)
+    }
+}
+
 public enum VendorProfiles {
     private final class Anchor {}
 
@@ -376,7 +379,7 @@ public enum VendorProfiles {
 
     /// Where users drop their own profiles: ~/Library/Application Support/Camdeck/Profiles.
     /// Read once at launch, so a new or edited file takes effect after Camdeck restarts.
-    public static let userDirectory = PresetStore.defaultDirectory.appendingPathComponent("Profiles", isDirectory: true)
+    public static let userDirectory = AppSupport.directory.appendingPathComponent("Profiles", isDirectory: true)
 
     /// User profiles first, then the bundled ones, so a user file for the same camera wins.
     public static let all: [DeviceProfile] = load(directory: userDirectory) + bundled

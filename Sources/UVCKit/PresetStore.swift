@@ -29,11 +29,7 @@ public final class PresetStore {
     @ObservationIgnored public var onApplied: (() -> Void)?
     @ObservationIgnored private let fileURL: URL
 
-    public nonisolated static var defaultDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Camdeck", isDirectory: true)
-    }
-
-    public init(uniqueID: String, directory: URL = PresetStore.defaultDirectory,
+    public init(uniqueID: String, directory: URL = AppSupport.directory,
                 capture: @escaping () -> CameraSettings, apply: @escaping (CameraSettings) -> Void) {
         let safe = uniqueID.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? String($0) : "_" }.joined()
         fileURL = directory.appendingPathComponent("presets-\(safe).json")
@@ -129,6 +125,14 @@ public final class PresetStore {
     public func preset(frontmost: String?) -> Preset? {
         guard let f = frontmost, let id = appBindings[f] else { return nil }
         return items.first { $0.id == id }
+    }
+
+    /// A preset by name, case-insensitive; else by 1-based number; else, if `fuzzy`, the first whose name
+    /// contains the text. URLs and hotkeys pass `fuzzy: false` so a typo fails instead of applying another preset.
+    public func find(_ name: String, fuzzy: Bool = true) -> Preset? {
+        if let p = items.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) { return p }
+        if let i = Int(name), items.indices.contains(i - 1) { return items[i - 1] }
+        return fuzzy ? items.first { $0.name.localizedCaseInsensitiveContains(name) } : nil
     }
 
     /// Blank names are ignored.

@@ -43,7 +43,7 @@ enum ReframeTool {
         let dev: UVCDevice
         let xu: UInt8
         let len: Int
-        let zoomC = UVCControl.zoomControl
+        let zoomC = UVCControl.zoom
         private var last = Date.distantPast
         private let lock = NSLock()
         private var restored = false

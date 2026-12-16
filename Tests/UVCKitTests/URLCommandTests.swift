@@ -2,7 +2,7 @@ import XCTest
 @testable import UVCKit
 
 final class URLCommandTests: XCTestCase {
-    private func parse(_ s: String) -> (command: URLCommand, camera: String?)? {
+    private func parse(_ s: String) -> URLCommand? {
         URL(string: s).flatMap(URLCommand.parse)
     }
 
@@ -13,13 +13,14 @@ final class URLCommandTests: XCTestCase {
     }
 
     func testSimpleCommands() {
-        XCTAssertEqual(parse("camdeck://reset-view")?.command, .resetView)
-        XCTAssertEqual(parse("camdeck://reset-image")?.command, .resetImage)
-        XCTAssertEqual(parse("camdeck://reset")?.command, .reset)
+        XCTAssertEqual(parse("camdeck://reset-view")?.command, .reset(.view))
+        XCTAssertEqual(parse("camdeck://reset-image")?.command, .reset(.image))
+        XCTAssertEqual(parse("camdeck://reset")?.command, .reset(.all))
         XCTAssertEqual(parse("camdeck://RESET?camera=Brio")?.camera, "Brio")
-        XCTAssertEqual(parse("camdeck://lock/on")?.command, .lock(true))
-        XCTAssertEqual(parse("camdeck://lock/OFF")?.command, .lock(false))
-        XCTAssertEqual(parse("camdeck://camera/Insta360%20Link%202C")?.command, .camera("Insta360 Link 2C"))
+        XCTAssertEqual(parse("camdeck://lock/on")?.command, .keepSettings(true))
+        XCTAssertEqual(parse("camdeck://lock/OFF")?.command, .keepSettings(false))
+        XCTAssertEqual(parse("camdeck://camera/Insta360%20Link%202C")?.camera, "Insta360 Link 2C")
+        XCTAssertNil(parse("camdeck://camera/Insta360%20Link%202C")?.command)
     }
 
     func testCameraQuery() {

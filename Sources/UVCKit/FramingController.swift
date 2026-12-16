@@ -9,7 +9,7 @@ public enum FramingMode: String, CaseIterable, Sendable {
     public var upperBodyOnly: Bool { self != .wide }
 }
 
-/// Zoom in device units (100 = 1x), pan/tilt in arcsec.
+/// Zoom factor x 100, pan/tilt in `ReframeUnits` (micro-frames of the 1x frame).
 public struct PTZ: Equatable, Sendable, CustomStringConvertible {
     public var zoom: Int
     public var pan: Int
@@ -26,16 +26,13 @@ public struct PTZRanges: Equatable, Sendable {
     public init(zoom: ClosedRange<Int>, pan: ClosedRange<Int>, tilt: ClosedRange<Int>, panTiltRes: Int) {
         self.zoom = zoom; self.pan = pan; self.tilt = tilt; self.panTiltRes = max(panTiltRes, 1)
     }
-
-    /// Insta360 Link 2C values read live via UVCKit (2026-10-13).
-    public static let link2C = PTZRanges(zoom: 100 ... 400, pan: -522_000 ... 522_000, tilt: -324_000 ... 360_000, panTiltRes: 3600)
 }
 
 /// Closed-loop digital PTZ framing. Deterministic and free of Vision/AVFoundation types.
 ///
 /// Input: the subject box in the CURRENT output frame (normalized, top-left origin), which the
 /// camera has already cropped with the PTZ it was running when the frame was captured.
-/// The box is lifted into crop-independent "1x world" coordinates (pan/tilt arcsec plus height at
+/// The box is lifted into crop-independent "1x world" coordinates (pan/tilt units plus height at
 /// 1x) using the PTZ commanded `frameLatency` seconds ago, smoothed there (EMA, so the estimate
 /// does not jump when the crop moves), and turned into an absolute target. The commanded PTZ
 /// eases toward the target first-order (zoom in log space, i.e. zoom x (target/zoom)^k), which
@@ -46,18 +43,14 @@ public struct FramingController: Sendable {
         public var desiredHeight: [FramingMode: Double] = [.close: 0.75, .medium: 0.55, .wide: 0.35]
         /// Desired subject-box center y (top-left origin). 0.45 puts the head near the upper third.
         public var desiredCenterY: [FramingMode: Double] = [.close: 0.45, .medium: 0.45, .wide: 0.5]
-        /// Calibrated: d(box center x in output frame)/d(pan) = zoomFactor / panArcsecPerUnit.
-        /// Sign included. See `FramingCalibration`.
-        public var panArcsecPerUnit: Double = FramingCalibration.panArcsecPerUnitAt1x
-        public var tiltArcsecPerUnit: Double = FramingCalibration.tiltArcsecPerUnitAt1x
-        /// Fraction of the sensor margin the crop may use when panning: |pan| <= |K| * (1 - 1/z) / 2 * this.
-        /// The camera clamps the crop itself; clamping here prevents integrator wind-up.
-        public var panMarginScale: Double = FramingCalibration.panMarginScale
-        /// Pan/tilt framing on/off. Set per device: true when the camera has a Reframe capability.
-        public var panTiltEnabled: Bool = FramingCalibration.panTiltEffective
-        /// When set, pan/tilt are reframe offsets in micro-frames (see `ReframeUnits`) and the clamp
-        /// comes from the device's travel instead of `panMarginScale`.
-        public var reframeTravel: ReframeTravel?
+        /// Pan/tilt units that move the subject by one output frame at 1x, sign included:
+        /// d(box center in output frame)/d(pan) = zoomFactor / panPerFrame. Moving the view right by one
+        /// frame moves content left by one frame, hence negative.
+        public var panPerFrame: Double = -ReframeUnits.perFrame
+        public var tiltPerFrame: Double = -ReframeUnits.perFrame
+        /// How far the camera can move its view; nil for zoom-only framing. Pan/tilt are clamped to it,
+        /// which the camera also does, so the integrator does not wind up.
+        public var travel: ReframeTravel?
         /// Center dead zone (normalized output frame) and size dead zone (relative height error).
         public var deadZoneCenter: Double = 0.06
         public var deadZoneSize: Double = 0.12
@@ -68,18 +61,18 @@ public struct FramingController: Sendable {
         public var panTiltTau: Double = 0.8
         /// Slew limits.
         public var maxZoomRate: Double = 60          // zoom units / s (0.6x per second)
-        public var maxPanTiltRate: Double = 90_000   // arcsec / s
+        public var maxPanTiltRate: Double = 0.3 * ReframeUnits.perFrame
         /// EMA time constant for the world-space subject estimate (s).
         public var boxTau: Double = 0.25
         /// Delay between a PTZ command and frames that show it (s).
         public var frameLatency: Double = 0.2
         /// After this long without a subject, ease back to wide (zoom min, pan/tilt 0).
         public var lostTimeout: Double = 2.0
-        public init() {}
+        public init(travel: ReframeTravel? = nil) { self.travel = travel }
     }
 
     public var tuning: Tuning
-    /// Smoothed subject in world coordinates (pan arcsec, tilt arcsec, height at 1x).
+    /// Smoothed subject in world coordinates (pan, tilt, height at 1x).
     private var world: (x: Double, y: Double, h: Double)?
     public var hasSubject: Bool { world != nil }
     private var lostFor: Double = 0
@@ -117,8 +110,8 @@ public struct FramingController: Sendable {
                 h = max(h, w.h * zs)
                 midY = Double(box.maxY) - h / 2
             }
-            let obs = (x: Double(seen.pan) - (Double(box.midX) - 0.5) * t.panArcsecPerUnit / zs,
-                       y: Double(seen.tilt) - (midY - 0.5) * t.tiltArcsecPerUnit / zs,
+            let obs = (x: Double(seen.pan) - (Double(box.midX) - 0.5) * t.panPerFrame / zs,
+                       y: Double(seen.tilt) - (midY - 0.5) * t.tiltPerFrame / zs,
                        h: h / zs)
             if let w = world {
                 let a = 1 - exp(-dt / max(t.boxTau, 1e-3))
@@ -141,8 +134,8 @@ public struct FramingController: Sendable {
             // Errors as seen in the current output frame.
             let hNow = w.h * z0
             let sizeErr = abs(log(desiredH / hNow))
-            let exNow = (Double(current.pan) - w.x) * z0 / t.panArcsecPerUnit
-            let eyNow = (Double(current.tilt) - w.y) * z0 / t.tiltArcsecPerUnit + 0.5 - desiredY
+            let exNow = (Double(current.pan) - w.x) * z0 / t.panPerFrame
+            let eyNow = (Double(current.tilt) - w.y) * z0 / t.tiltPerFrame + 0.5 - desiredY
             let centerErr = max(abs(exNow), abs(eyNow))
 
             let sizeDZ = log(1 + t.deadZoneSize)
@@ -158,10 +151,10 @@ public struct FramingController: Sendable {
                 let raw = Double(current.zoom) * pow(target / Double(current.zoom), k)
                 next.zoom = approach(current.zoom, slew(Double(current.zoom), raw, t.maxZoomRate * dt), target: target, minStep: 1)
             }
-            if centerActive && t.panTiltEnabled {
+            if centerActive && t.travel != nil {
                 let zt = zf(next.zoom)
                 let panT = w.x
-                let tiltT = w.y + (desiredY - 0.5) * t.tiltArcsecPerUnit / zt
+                let tiltT = w.y + (desiredY - 0.5) * t.tiltPerFrame / zt
                 let k = 1 - exp(-dt / t.panTiltTau)
                 let res = ranges.panTiltRes
                 next.pan = approach(current.pan, slew(Double(current.pan), Double(current.pan) + (panT - Double(current.pan)) * k, t.maxPanTiltRate * dt), target: panT, minStep: res)
@@ -188,15 +181,8 @@ public struct FramingController: Sendable {
         var o = p
         o.zoom = clampI(o.zoom, ranges.zoom)
         let z = zf(o.zoom)
-        let panLim: Double, tiltLim: Double
-        if let tr = tuning.reframeTravel {
-            let o = tr.offset(atZoom: z)
-            panLim = o.dx * ReframeUnits.perFrame; tiltLim = o.dy * ReframeUnits.perFrame
-        } else {
-            let margin = max(0, (1 - 1 / z) / 2 * tuning.panMarginScale)
-            panLim = abs(tuning.panArcsecPerUnit) * margin
-            tiltLim = abs(tuning.tiltArcsecPerUnit) * margin
-        }
+        let lim = tuning.travel?.offset(atZoom: z) ?? .zero
+        let panLim = lim.dx * ReframeUnits.perFrame, tiltLim = lim.dy * ReframeUnits.perFrame
         o.pan = snap(Int(clamp(Double(o.pan), -panLim, panLim)), current.pan, ranges.pan, ranges.panTiltRes)
         o.tilt = snap(Int(clamp(Double(o.tilt), -tiltLim, tiltLim)), current.tilt, ranges.tilt, ranges.panTiltRes)
         return o
@@ -240,22 +226,11 @@ private func clamp(_ x: Double, _ lo: Double, _ hi: Double) -> Double { min(max(
 private func clampI(_ x: Int, _ r: ClosedRange<Int>) -> Int { min(max(x, r.lowerBound), r.upperBound) }
 private func slew(_ from: Double, _ to: Double, _ maxStep: Double) -> Double { from + clamp(to - from, -maxStep, maxStep) }
 
-/// Normalized framing units for capability-driven cameras: PTZ.zoom = zoom factor x 100,
-/// PTZ.pan/tilt = crop-center offset from the sensor center in micro-frames of the 1x frame
-/// (+ = view right / down). The CameraController maps these to Zoom and Reframe capabilities.
+/// Framing units: PTZ.zoom = zoom factor x 100, PTZ.pan/tilt = crop-center offset from the sensor
+/// center in micro-frames of the 1x frame (+ = view right / down). The app and uvcctl map these to the
+/// Zoom and Reframe capabilities.
 public enum ReframeUnits {
     public static let perFrame = 1_000_000.0
-    /// Tuning for a camera with a Reframe capability of the given travel.
-    public static func tuning(travel: ReframeTravel?) -> FramingController.Tuning {
-        var t = FramingController.Tuning()
-        t.panTiltEnabled = travel != nil
-        t.reframeTravel = travel
-        // View right by +1 frame moves content left by one output frame at 1x.
-        t.panArcsecPerUnit = -perFrame
-        t.tiltArcsecPerUnit = -perFrame
-        t.maxPanTiltRate = 0.3 * perFrame
-        return t
-    }
     /// Ranges for a camera whose zoom spans 1...maxFactor.
     public static func ranges(maxZoomFactor: Double) -> PTZRanges {
         PTZRanges(zoom: 100 ... max(100, Int((maxZoomFactor * 100).rounded())), pan: -500_000 ... 500_000, tilt: -500_000 ... 500_000, panTiltRes: 1)
@@ -270,23 +245,4 @@ public enum ReframeUnits {
         let o = travel.offset(atZoom: z)
         return (Int((Double(c.x) * o.dx * perFrame).rounded()), Int((Double(c.y) * o.dy * perFrame).rounded()))
     }
-}
-
-/// Constants for the Insta360 Link 2C, from `uvcctl framing-calibrate` / `framing-probe` (2026-10-13).
-///
-/// Measured: CT pan/tilt abs (0x0D) writes are accepted and read back (e.g. 252000 at zoom 400),
-/// but the image does not move: Vision translational registration of before/after frames gave
-/// |shift| < 0.003 frame for pan +-36000 at 2x, +36000 at 1x/3x/4x, +108000 at 2x and +252000 at 4x,
-/// and saved before/after frames are visually identical. Pan values also revert to 0 after ~2 s.
-/// So CT pan/tilt framing is disabled (Insta360LinkDriver marks it `.ctPanTiltIneffective`); the app
-/// frames the 2C through its XU9 Reframe capability instead (see `ReframeUnits`, `Link2CReframeMapping`). The K values below
-/// are geometric placeholders (not measured) kept so pan/tilt can be re-enabled if a firmware
-/// update makes CT pan/tilt move the crop: re-run `uvcctl framing-calibrate` and replace them.
-public enum FramingCalibration {
-    public static let panTiltEffective = false
-    /// Pan arcsec that shift the subject by one output-frame width at 1x (signed). Placeholder.
-    public static let panArcsecPerUnitAt1x: Double = -300_000
-    /// Tilt arcsec that shift the subject by one output-frame height at 1x (signed). Placeholder.
-    public static let tiltArcsecPerUnitAt1x: Double = 200_000
-    public static let panMarginScale: Double = 1.0
 }

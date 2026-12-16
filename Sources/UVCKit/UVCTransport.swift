@@ -75,7 +75,7 @@ public final class UVCTransport: @unchecked Sendable {
     private let channel: UVCRequestChannel
     private let scheduler: UVCRequestScheduler
     /// Held across a read-modify-write so two writers cannot interleave.
-    private let rmwLock = NSRecursiveLock()
+    private let rmwLock = NSLock()
     /// GET_LEN answers keyed by unit << 8 | selector; fixed per device, so asked once.
     private let lengths = OSAllocatedUnfairLock(initialState: [UInt16: Int]())
     private static let log = Logger(subsystem: "app.camdeck.uvckit", category: "transport")
@@ -86,11 +86,11 @@ public final class UVCTransport: @unchecked Sendable {
         self.channel = channel; self.topology = topology; self.forbidden = forbidden; self.scheduler = scheduler
     }
 
-    /// Throws `UVCError.forbidden` if (unit, selector) is an extension-unit selector on the list.
-    public func guardWrite(unit: UInt8, selector: UInt8) throws {
+    private func guardWrite(unit: UInt8, selector: UInt8) throws {
         try Self.guardWrite(topology: topology, forbidden: forbidden, unit: unit, selector: selector)
     }
 
+    /// Throws `UVCError.forbidden` if (unit, selector) is an extension-unit selector on the list.
     public static func guardWrite(topology: UVCTopology, forbidden: Set<ForbiddenSelectorKey>, unit: UInt8, selector: UInt8) throws {
         guard let xu = topology.extensionUnits.first(where: { $0.id == unit }) else { return }
         if forbidden.contains(ForbiddenSelectorKey(guid: xu.guid, selector: Int(selector))) {
@@ -128,12 +128,6 @@ public final class UVCTransport: @unchecked Sendable {
         let cur = try get(unit: unit, selector: selector, length: length)
         guard cur.count == length else { throw UVCError.io(-1) }
         try set(unit: unit, selector: selector, data: try modify(cur))
-    }
-
-    /// Runs `body` while holding the read-modify-write lock (for callers composing their own RMW).
-    public func withRMWLock<T>(_ body: () throws -> T) rethrows -> T {
-        rmwLock.lock(); defer { rmwLock.unlock() }
-        return try body()
     }
 
     private func transfer(_ type: UInt8, _ req: UInt8, unit: UInt8, selector: UInt8, data: [UInt8]) throws -> [UInt8] {

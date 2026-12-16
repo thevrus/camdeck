@@ -37,15 +37,6 @@ public struct LookAdjustment: Equatable, Sendable {
         }
     }
 
-    /// The auto toggle that owns a manual control while it is on: "wb-auto" for wb-temp, "ae-mode" for exposure and gain.
-    public static func autoGate(for id: String) -> String? {
-        switch id {
-        case "wb-temp": "wb-auto"
-        case "exposure", "gain": "ae-mode"
-        default: nil
-        }
-    }
-
     /// Settable range and current value of a control; nil when it has no usable range.
     static func range(_ st: UVCControlState, current: Int?) -> (lo: Int, hi: Int, cur: Int)? {
         guard st.canSet, let lo = st.min?.first, let hi = st.max?.first, hi > lo else { return nil }
@@ -77,16 +68,13 @@ public struct LookAdjustment: Equatable, Sendable {
             guard let st = byID[id], st.canSet else { continue }
             // A manual value in the same plan decides the auto: "auto off" alone leaves the picture wherever the
             // camera last had it, and "auto on" next to a manual value would make the camera ignore that value.
-            let manual = out.keys.contains { Self.autoGate(for: $0) == id }
+            let manual = out.keys.contains { UVCControl.byID[$0]?.autoGate == id }
             if on == manual { continue }
-            if id == "ae-mode" {
-                let supported = st.res?.first ?? 0x09
-                out[id] = [on ? (supported & 8 != 0 ? 8 : 2) : 1]
-            } else { out[id] = [on ? 1 : 0] }
+            out[id] = [UVCControl.autoValue(id, on: on, supportedModes: st.res?.first)]
         }
         // Manual values need their auto off, or the camera ignores them.
-        for gate in Set(out.keys.compactMap(Self.autoGate(for:))) where byID[gate]?.canSet == true {
-            out[gate] = gate == "ae-mode" ? [1] : [0]
+        for gate in Set(out.keys.compactMap { UVCControl.byID[$0]?.autoGate }) where byID[gate]?.canSet == true {
+            out[gate] = [UVCControl.autoValue(gate, on: false, supportedModes: nil)]
         }
         return out
     }

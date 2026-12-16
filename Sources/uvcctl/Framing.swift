@@ -51,8 +51,8 @@ enum FramingTool {
 
     final class Rig: @unchecked Sendable {
         let dev: UVCDevice
-        let zoomC = UVCControl.zoomControl
-        let ptC = UVCControl.panTiltControl
+        let zoomC = UVCControl.zoom
+        let ptC = UVCControl.panTilt
         let original: PTZ
         let ranges: PTZRanges
         /// Digital reframe (Link 2C): when present, pan/tilt go here in ReframeUnits instead of CT pan/tilt.
@@ -292,7 +292,7 @@ enum FramingTool {
     static func liveRun(seconds: Double, mode: FramingMode) -> Never {
         run { rig, g in
             let engine = FramingEngine()
-            if let r = rig.reframe { engine.controller.tuning = ReframeUnits.tuning(travel: r.travel); print("pan/tilt via digital reframe") }
+            if let r = rig.reframe { engine.controller.tuning = .init(travel: r.travel); print("pan/tilt via digital reframe") }
             // START_ZOOM lets the run begin zoomed in, to exercise zoom-out convergence.
             let z0 = Int(ProcessInfo.processInfo.environment["START_ZOOM"] ?? "") ?? rig.ranges.zoom.lowerBound
             try rig.setZoom(z0); try rig.setReframe(0, 0, zoom: z0)

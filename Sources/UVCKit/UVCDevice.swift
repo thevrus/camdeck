@@ -52,7 +52,6 @@ public final class UVCDevice: @unchecked Sendable {
     public let name: String
     public let topology: UVCTopology
     public let availableControls: [UVCControl]
-    public let profile: DeviceProfile
     public let transport: UVCTransport
     /// iSerialNumber string from the USB device descriptor, if the device reports one.
     public let serialNumber: String?
@@ -132,7 +131,6 @@ public final class UVCDevice: @unchecked Sendable {
         self.name = name
         self.topology = topology
         self.availableControls = UVCControl.availableControls(in: topology)
-        self.profile = VendorProfiles.profile(vendorID: vendorID, productID: productID)
         self.transport = UVCTransport(channel: channel, topology: topology, scheduler: scheduler)
     }
 
@@ -156,22 +154,6 @@ public final class UVCDevice: @unchecked Sendable {
         CameraDescriptor(vendorID: vendorID, productID: productID, name: name, topology: topology)
     }
 
-    // MARK: Raw requests (all through the transport)
-
-    public func get(unit: UInt8, selector: UInt8, length: Int, request: UVCRequest = .cur) throws -> [UInt8] {
-        try transport.get(unit: unit, selector: selector, length: length, request: request)
-    }
-
-    /// Throws if (unit, selector) resolves to an extension unit selector that any profile or driver forbids.
-    public static func guardWrite(topology: UVCTopology, unit: UInt8, selector: UInt8) throws {
-        try UVCTransport.guardWrite(topology: topology, forbidden: DriverRegistry.allForbiddenSelectors, unit: unit, selector: selector)
-    }
-
-    /// SET_CUR. The transport refuses forbidden extension-unit selectors.
-    public func set(unit: UInt8, selector: UInt8, data: [UInt8]) throws {
-        try transport.set(unit: unit, selector: selector, data: data)
-    }
-
     // MARK: Typed standard controls
 
     public func unitID(for c: UVCControl) -> UInt8? {
@@ -183,14 +165,14 @@ public final class UVCDevice: @unchecked Sendable {
 
     public func read(_ c: UVCControl, _ request: UVCRequest = .cur) throws -> [Int] {
         guard let u = unitID(for: c) else { throw UVCError.noUnit(c.name) }
-        let b = try get(unit: u, selector: c.selector, length: c.size, request: request)
+        let b = try transport.get(unit: u, selector: c.selector, length: c.size, request: request)
         guard let v = c.decode(b) else { throw UVCError.io(-1) }
         return v
     }
 
     public func write(_ c: UVCControl, _ values: [Int]) throws {
         guard let u = unitID(for: c) else { throw UVCError.noUnit(c.name) }
-        try set(unit: u, selector: c.selector, data: c.encode(values))
+        try transport.set(unit: u, selector: c.selector, data: c.encode(values))
     }
 
     /// Reads min/max/res/def/cur/info for every available standard control.
@@ -200,48 +182,14 @@ public final class UVCDevice: @unchecked Sendable {
                 control: c,
                 min: try? read(c, .min), max: try? read(c, .max), res: try? read(c, .res),
                 def: try? read(c, .def), cur: try? read(c, .cur),
-                info: (try? get(unit: unitID(for: c) ?? 0, selector: c.selector, length: 1, request: .info))?.first
+                info: (try? transport.get(unit: unitID(for: c) ?? 0, selector: c.selector, length: 1, request: .info))?.first
             )
         }
     }
 
-    // MARK: Profile controls
+    // MARK: Extension units
 
     public func unitID(forGUID guid: String) -> UInt8? {
         topology.extensionUnits.first { $0.guid == guid.lowercased() }?.id
-    }
-
-    /// Whether this device's descriptor has the unit the control needs.
-    public func supports(_ c: ProfileControl) -> Bool { unitID(forGUID: profile.guid(for: c.unit)) != nil }
-
-    /// Bytes to transfer for a profile control: the encoding's fixed size, or GET_LEN when the device decides.
-    private func profileLength(_ c: ProfileControl, unit u: UInt8, selector sel: UInt8) throws -> Int {
-        if let n = c.encoding.size { return n }
-        return try transport.length(unit: u, selector: sel)
-    }
-
-    /// Reads one profile control; returns the normalized wire value.
-    public func readProfile(_ c: ProfileControl) throws -> Int {
-        guard let u = unitID(forGUID: profile.guid(for: c.unit)) else { throw UVCError.noUnit(c.id) }
-        let sel = UInt8(c.selector)
-        let b = try get(unit: u, selector: sel, length: profileLength(c, unit: u, selector: sel))
-        guard let v = c.encoding.decode(b) else { throw UVCError.io(-1) }
-        return c.normalize(v)
-    }
-
-    /// Writes one profile control from a wire value, doing read-modify-write when the profile asks for it.
-    public func writeProfile(_ c: ProfileControl, wire: Int) throws {
-        guard let u = unitID(forGUID: profile.guid(for: c.unit)) else { throw UVCError.noUnit(c.id) }
-        let sel = UInt8(c.selector)
-        let encode = { (current: [UInt8]?) throws -> [UInt8] in
-            guard let data = c.encoding.encode(c.normalize(wire), current: current) else { throw UVCError.io(-1) }
-            return data
-        }
-        if c.needsReadModifyWrite {
-            // readModifyWrite rejects a short read, so a device-sized buffer never goes back truncated.
-            try transport.readModifyWrite(unit: u, selector: sel, length: profileLength(c, unit: u, selector: sel), encode)
-        } else {
-            try set(unit: u, selector: sel, data: encode(nil))
-        }
     }
 }

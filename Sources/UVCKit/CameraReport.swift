@@ -22,7 +22,7 @@ public enum CameraReport {
         var out = ["### Camera", "",
                    "- Name: \(device.name)",
                    "- USB ID: \(hex(device.vendorID)):\(hex(device.productID))",
-                   "- Camdeck profile: \(device.profile.name)"]
+                   "- Camdeck profile: \(VendorProfiles.profile(vendorID: device.vendorID, productID: device.productID).name)"]
         if let link = device.usbLink { out.append("- USB: bcdUSB \(String(format: "0x%04X", link.bcdUSB)), speed \(link.speed)") }
         if let appVersion { out.append("- Camdeck: \(appVersion)") }
         out += ["", "### Descriptor", ""]

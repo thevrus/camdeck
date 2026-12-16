@@ -27,11 +27,14 @@ public struct UVCControl: Identifiable, Hashable, Sendable {
     public let bit: Int
     public let widget: Widget
     public let group: Group
+    /// Appended to the value on screen, e.g. " K".
+    public let suffix: String
 
     init(_ id: String, _ name: String, _ unit: Unit, sel: UInt8, size: Int, count: Int = 1,
-         signed: Bool = false, bit: Int, widget: Widget = .slider, group: Group) {
+         signed: Bool = false, bit: Int, widget: Widget = .slider, group: Group, suffix: String = "") {
         self.id = id; self.name = name; self.unit = unit; self.selector = sel; self.size = size
         self.valueCount = count; self.signed = signed; self.bit = bit; self.widget = widget; self.group = group
+        self.suffix = suffix
     }
 
     public func decode(_ bytes: [UInt8]) -> [Int]? {
@@ -58,8 +61,42 @@ public struct UVCControl: Identifiable, Hashable, Sendable {
         return out
     }
 
-    /// CT ae-mode bitmap: auto (2) or aperture priority (8) means the camera drives exposure time.
-    public static func isAutoExposure(_ mode: Int) -> Bool { mode & 0x0A != 0 }
+    // MARK: Auto toggles
+
+    /// Auto toggles, in the order they are written: before the values they gate, which some cameras
+    /// reject while the auto is still on.
+    public static let autoToggles = ["ae-mode", "wb-auto", "focus-auto"]
+
+    /// The auto toggle that sets this control itself while it is on, so a cached value is stale then.
+    public var autoGate: String? {
+        switch id {
+        case "wb-temp": "wb-auto"
+        case "exposure", "gain": "ae-mode"
+        case "focus": "focus-auto"
+        default: nil
+        }
+    }
+
+    /// Whether an auto toggle's value means on. ae-mode is a bitmap: auto (2) or aperture priority (8).
+    public static func isAutoOn(_ toggle: String, _ value: Int) -> Bool {
+        toggle == "ae-mode" ? value & 0x0A != 0 : value != 0
+    }
+
+    /// The value that turns an auto toggle on or off. For ae-mode, `supportedModes` is its GET_RES bitmap.
+    public static func autoValue(_ toggle: String, on: Bool, supportedModes: Int?) -> Int {
+        guard toggle == "ae-mode" else { return on ? 1 : 0 }
+        let modes = supportedModes ?? 0x09
+        return on ? (modes & 8 != 0 ? 8 : 2) : 1
+    }
+
+    /// Sort order for a batch of writes: auto toggles first, then by id.
+    public static func writesBefore(_ a: String, _ b: String) -> Bool {
+        let ia = autoToggles.firstIndex(of: a) ?? autoToggles.count, ib = autoToggles.firstIndex(of: b) ?? autoToggles.count
+        return ia != ib ? ia < ib : a < b
+    }
+
+    /// Controls that move the view rather than change the picture.
+    public static let viewIDs = ["zoom", "pantilt", "roll"]
 
     public static let all: [UVCControl] = [
         // Camera terminal
@@ -78,12 +115,16 @@ public struct UVCControl: Identifiable, Hashable, Sendable {
         UVCControl("sharpness", "Sharpness", .processingUnit, sel: 0x08, size: 2, bit: 4, group: .image),
         UVCControl("gamma", "Gamma", .processingUnit, sel: 0x09, size: 2, bit: 5, group: .image),
         UVCControl("wb-auto", "Auto White Balance", .processingUnit, sel: 0x0B, size: 1, bit: 12, widget: .toggle, group: .image),
-        UVCControl("wb-temp", "White Balance", .processingUnit, sel: 0x0A, size: 2, bit: 6, group: .image),
+        UVCControl("wb-temp", "White Balance", .processingUnit, sel: 0x0A, size: 2, bit: 6, group: .image, suffix: " K"),
         UVCControl("backlight", "Backlight Comp.", .processingUnit, sel: 0x01, size: 2, bit: 8, group: .image),
         UVCControl("gain", "Gain", .processingUnit, sel: 0x04, size: 2, bit: 9, group: .image),
-        UVCControl("powerline", "Power Line", .processingUnit, sel: 0x05, size: 1, bit: 10,
+        UVCControl("powerline", "Anti-Flicker", .processingUnit, sel: 0x05, size: 1, bit: 10,
                    widget: .picker([UVCOption(0, "Off"), UVCOption(1, "50 Hz"), UVCOption(2, "60 Hz"), UVCOption(3, "Auto")]), group: .image),
     ]
+
+    public static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+    public static let zoom = byID["zoom"]!
+    public static let panTilt = byID["pantilt"]!
 
     /// Controls whose bmControls bit is set in the given descriptor topology.
     public static func availableControls(in topology: UVCTopology) -> [UVCControl] {

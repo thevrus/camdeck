@@ -12,7 +12,6 @@ final class SettingsLockTests: XCTestCase {
     func make(name: String, eventDelays: [Duration] = [.milliseconds(40), .milliseconds(120)]) -> SettingsLock {
         let d = UserDefaults(suiteName: "lock-test-\(name)-\(UUID())")!
         return SettingsLock(uniqueID: name, defaults: d, now: { self.clock }, debounce: .milliseconds(50), eventDelays: eventDelays,
-                            observeAppActivation: false,
                             capture: { CameraSettings(standard: self.device, profile: [:], format: nil) },
                             apply: { _ in 0 },
                             read: { ids in self.reads.append(ids); return self.device.filter { ids.contains($0.key) } },
@@ -26,29 +25,28 @@ final class SettingsLockTests: XCTestCase {
         device["brightness"] = [50]
         device["contrast"] = [9]
         clock += 20
-        await lock.verify()
+        await lock.appDidBecomeActive()
         XCTAssertEqual(writes, ["brightness", "contrast"])
-        XCTAssertEqual(lock.reassertCount, 1)
         XCTAssertEqual(lock.lastReassert, clock)
         XCTAssertLessThanOrEqual(reads[0].count, 11)
         XCTAssertTrue(reads[0].contains("exposure"))  // AE manual: exposure is verified
         clock += 20
-        await lock.verify()
-        XCTAssertEqual(lock.reassertCount, 1)  // nothing drifted
+        let firstReassert = lock.lastReassert
+        await lock.appDidBecomeActive()
+        XCTAssertEqual(lock.lastReassert, firstReassert)  // nothing drifted
     }
 
     func testPolitenessAutoFramingAndUserChange() async throws {
         let lock = make(name: "b")
         lock.isEnabled = true
         clock += 20
-        await lock.verify()
-        await lock.verify()  // < 10 s later: ignored
+        await lock.appDidBecomeActive()
         XCTAssertEqual(reads.count, 1)
         XCTAssertTrue(reads[0].contains("zoom"))
         autoFraming = true
         clock += 20
         device["zoom"] = [300]
-        await lock.verify()
+        await lock.appDidBecomeActive()
         XCTAssertFalse(reads[1].contains("zoom"))
         XCTAssertTrue(writes.isEmpty)
         autoFraming = false
@@ -56,11 +54,11 @@ final class SettingsLockTests: XCTestCase {
         device["brightness"] = [77]
         lock.userDidChange()
         clock += 20
-        await lock.verify()
+        await lock.appDidBecomeActive()
         XCTAssertTrue(writes.isEmpty)
         try await Task.sleep(for: .milliseconds(150))
         clock += 20
-        await lock.verify()
+        await lock.appDidBecomeActive()
         XCTAssertTrue(writes.isEmpty)  // snapshot recaptured with the user's value
     }
 
@@ -96,7 +94,7 @@ final class SettingsLockTests: XCTestCase {
         XCTAssertEqual(d2, .milliseconds(120))  // offset from the start event, not from the first check
         XCTAssertEqual(writes, ["brightness"])
         XCTAssertEqual(reads.count, 1)
-        device["contrast"] = [9]  // clock unchanged, so the 10 s gap would block a normal verify()
+        device["contrast"] = [9]
         second.resume()
         await task.value
         XCTAssertEqual(writes, ["brightness", "contrast"])
@@ -147,7 +145,7 @@ final class SettingsLockTests: XCTestCase {
     func testDisabledDoesNothing() async {
         let lock = make(name: "c")
         clock += 20
-        await lock.verify()
+        await lock.appDidBecomeActive()
         XCTAssertTrue(reads.isEmpty)
     }
 }

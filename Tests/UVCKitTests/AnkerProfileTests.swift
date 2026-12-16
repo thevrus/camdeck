@@ -100,19 +100,19 @@ final class AnkerProfileTests: XCTestCase {
         ch.cur[key] = buf
         let dev = UVCDevice(vendorID: 0x291A, productID: 0x3369, name: "Anker PowerConf C200",
                             topology: topology(unit: 6, guid: Self.c200GUIDBytes), channel: ch, scheduler: instantScheduler)
-        let fov = try XCTUnwrap(dev.profile.control("fov"))
-        XCTAssertTrue(dev.supports(fov))
+        let pc = ProfileControls(dev, profile: try profile(0x3369))
+        let fov = try XCTUnwrap(pc.controls.first { $0.id == "fov" })
 
-        XCTAssertEqual(try dev.readProfile(fov), 78)
+        XCTAssertEqual(try pc.read(fov), 78)
         XCTAssertEqual(ch.requests, 2, "GET_LEN then GET_CUR")
 
-        try dev.writeProfile(fov, wire: 95)
+        try pc.write(fov, wire: 95)
         let w = try XCTUnwrap(ch.sets.last)
         XCTAssertEqual(w.unit, 6); XCTAssertEqual(w.selector, 0x10)
         XCTAssertEqual(w.data.count, 60, "SET_CUR uses the device-reported length")
         XCTAssertEqual(Array(w.data[2 ... 3]), [95, 0])
         for i in 0 ..< 60 where !(2 ... 3).contains(i) { XCTAssertEqual(w.data[i], buf[i], "byte \(i) changed") }
-        XCTAssertEqual(try dev.readProfile(fov), 95)
+        XCTAssertEqual(try pc.read(fov), 95)
         XCTAssertEqual(ch.requests, 5, "GET_LEN is asked once: LEN, CUR, CUR, SET, CUR")
     }
 
@@ -121,13 +121,14 @@ final class AnkerProfileTests: XCTestCase {
         ch.cur[0x040B] = [0x01, 35] // enabled, amount 35 (0 EV)
         let dev = UVCDevice(vendorID: 0x291A, productID: 0x3367, name: "AnkerWork C310",
                             topology: topology(unit: 4, guid: Self.c310GUIDBytes), channel: ch, scheduler: instantScheduler)
-        let on = try XCTUnwrap(dev.profile.control("faceExposure"))
-        let amount = try XCTUnwrap(dev.profile.control("faceExposureAmount"))
-        XCTAssertEqual(try dev.readProfile(on), 1)
-        XCTAssertEqual(try dev.readProfile(amount), 35)
-        try dev.writeProfile(amount, wire: 60)
+        let pc = ProfileControls(dev, profile: try profile(0x3367))
+        let on = try XCTUnwrap(pc.controls.first { $0.id == "faceExposure" })
+        let amount = try XCTUnwrap(pc.controls.first { $0.id == "faceExposureAmount" })
+        XCTAssertEqual(try pc.read(on), 1)
+        XCTAssertEqual(try pc.read(amount), 35)
+        try pc.write(amount, wire: 60)
         XCTAssertEqual(ch.sets.last?.data, [0x01, 60], "amount write keeps the enable byte")
-        try dev.writeProfile(on, wire: 0)
+        try pc.write(on, wire: 0)
         XCTAssertEqual(ch.sets.last?.data, [0x00, 60], "enable write keeps the amount byte")
     }
 
@@ -143,8 +144,9 @@ final class AnkerProfileTests: XCTestCase {
         let ch = ShortChannel()
         let dev = UVCDevice(vendorID: 0x291A, productID: 0x3369, name: "C200",
                             topology: topology(unit: 6, guid: Self.c200GUIDBytes), channel: ch, scheduler: instantScheduler)
-        let fov = try XCTUnwrap(dev.profile.control("fov"))
-        XCTAssertThrowsError(try dev.writeProfile(fov, wire: 95))
+        let pc = ProfileControls(dev, profile: try profile(0x3369))
+        let fov = try XCTUnwrap(pc.controls.first { $0.id == "fov" })
+        XCTAssertThrowsError(try pc.write(fov, wire: 95))
         XCTAssertEqual(ch.sets, 0)
     }
 
@@ -154,7 +156,8 @@ final class AnkerProfileTests: XCTestCase {
         ch.cur[0x091E] = [2] // XU9 sel 30, AE mode auto
         let dev = UVCDevice(vendorID: 0x2E1A, productID: 0x4C03, name: "Insta360 Link 2C",
                             topology: try link2CTopology(), channel: ch, scheduler: instantScheduler)
-        XCTAssertEqual(try dev.readProfile(try XCTUnwrap(dev.profile.control("aeMode"))), 2)
+        let pc = ProfileControls(dev, profile: VendorProfiles.profile(vendorID: 0x2E1A, productID: 0x4C03))
+        XCTAssertEqual(try pc.read(try XCTUnwrap(pc.controls.first { $0.id == "aeMode" })), 2)
         XCTAssertEqual(ch.requests, 1)
     }
 }

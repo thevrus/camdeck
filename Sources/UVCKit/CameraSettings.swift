@@ -8,8 +8,7 @@ public struct CameraSettings: Codable, Equatable, Sendable {
         public var height: Int
         public var fps: Int
         public init(width: Int, height: Int, fps: Int) { self.width = width; self.height = height; self.fps = fps }
-        /// Same scheme as the app's FormatOption.id.
-        public var id: String { "\(width)x\(height)@\(fps)" }
+        public var id: String { VideoMode(width: width, height: height, fps: fps).id }
     }
 
     /// Standard UVC values by control id, only controls the device supports.
@@ -21,22 +20,20 @@ public struct CameraSettings: Codable, Equatable, Sendable {
     public var pan: Int?
     public var tilt: Int?
     public var format: Format?
-    /// Auto-framing mode raw value; nil until that feature lands.
-    public var autoFraming: String?
 
     public init(controls: [String: [Int]] = [:], profile: [String: Double] = [:], zoom: Int? = nil, pan: Int? = nil,
-                tilt: Int? = nil, format: Format? = nil, autoFraming: String? = nil) {
+                tilt: Int? = nil, format: Format? = nil) {
         self.controls = controls; self.profile = profile; self.zoom = zoom; self.pan = pan; self.tilt = tilt
-        self.format = format; self.autoFraming = autoFraming
+        self.format = format
     }
 
     /// Build from a raw controller value map (which includes "zoom" and "pantilt").
-    public init(standard: [String: [Int]], profile: [String: Double], format: Format?, autoFraming: String? = nil) {
+    public init(standard: [String: [Int]], profile: [String: Double], format: Format?) {
         var c = standard
         let z = c.removeValue(forKey: "zoom")
         let pt = c.removeValue(forKey: "pantilt")
         self.init(controls: c, profile: profile, zoom: z?.first, pan: pt?[safe: 0], tilt: pt?[safe: 1],
-                  format: format, autoFraming: autoFraming)
+                  format: format)
     }
 
     /// Value of any standard control id, folding zoom/pan/tilt back in.
@@ -65,21 +62,13 @@ public struct CameraSettings: Codable, Equatable, Sendable {
         }
     }
 
-    /// Auto toggles go before the values they gate.
-    private static let first = ["ae-mode", "wb-auto", "focus-auto"]
-
     /// Writes only what differs from `current` and exists in `current` (i.e. is supported). Format last.
     /// Returns the number of writes issued.
     @discardableResult
     public static func apply(_ target: CameraSettings, current: CameraSettings, writer: Writer) -> Int {
         var n = 0
-        var ids = Set(target.controls.keys).intersection(current.controls.keys)
-        for v in ["zoom", "pantilt"] { ids.insert(v) }
-        let ordered = ids.sorted { a, b in
-            let ia = first.firstIndex(of: a) ?? first.count, ib = first.firstIndex(of: b) ?? first.count
-            return ia != ib ? ia < ib : a < b
-        }
-        for id in ordered {
+        let ids = Set(target.controls.keys).intersection(current.controls.keys).union(["zoom", "pantilt"])
+        for id in ids.sorted(by: UVCControl.writesBefore) {
             guard let cur = current.value(of: id) else { continue }
             var want: [Int]
             if id == "pantilt" {
@@ -92,7 +81,7 @@ public struct CameraSettings: Codable, Equatable, Sendable {
             }
             if want != cur { writer.setControl(id, want); n += 1 }
         }
-        for id in target.profile.keys.sorted(by: { ($0 == "aeMode" ? 0 : 1, $0) < ($1 == "aeMode" ? 0 : 1, $1) }) {
+        for id in target.profile.keys.sorted() {
             guard let cur = current.profile[id], let want = target.profile[id] else { continue }
             if abs(cur - want) > 1e-6 { writer.setProfile(id, want); n += 1 }
         }

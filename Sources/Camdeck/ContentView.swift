@@ -40,11 +40,11 @@ struct ContentView: View {
                     }
                     .labelStyle(.titleAndIcon)
                     .help("Mirror Preview")
-                    Button { cam.resetView() } label: {
+                    Button { cam.controls.resetView() } label: {
                         Label("Reset View", systemImage: "arrow.counterclockwise")
                     }
                     .labelStyle(.titleAndIcon)
-                    .disabled(!cam.hasViewControls)
+                    .disabled(!cam.controls.hasViewControls)
                     .help("Reset View")
                 }
                 ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -72,7 +72,6 @@ struct ContentView: View {
             .frame(minWidth: 900, minHeight: 560)
             .overlay {
                 if cam.lookOpen, CameraAgent.unavailableReason == nil {
-                    // Click anywhere off the field to dismiss.
                     Color.black.opacity(0.25)
                         .contentShape(.rect)
                         .onTapGesture { cam.lookOpen = false }
@@ -101,7 +100,7 @@ struct ContentView: View {
             .onAppear { cam.previewVisible = true }
             .onDisappear { cam.previewVisible = false }
             .confirmationDialog("Reset all settings?", isPresented: $cam.confirmingReset, titleVisibility: .visible) {
-                Button("Reset", role: .destructive) { cam.restoreDefaults() }
+                Button("Reset", role: .destructive) { Task { await cam.run(.reset(.all)) } }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Image, exposure, framing and format return to the defaults for this camera. Your presets are kept.")
@@ -196,7 +195,6 @@ private struct ZebraStripes: View {
     }
 }
 
-/// Record / stop. While recording it shows the elapsed time, so the state is visible at a glance.
 private struct RecordButton: View {
     let cam: CameraController
 

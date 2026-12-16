@@ -7,7 +7,6 @@ struct InspectorView: View {
     @Bindable var cam: CameraController
     /// Master switch: off shows the short everyday inspector, on shows every control.
     @AppStorage("showAllControls") private var showAll = false
-    /// Open/closed state of the Advanced fold only.
     @AppStorage("advancedControls") private var advanced = false
     @AppStorage("inspector.effects") private var effectsOpen = false
     @AppStorage("inspector.framing") private var framingOpen = true
@@ -35,7 +34,7 @@ struct InspectorView: View {
 
     var body: some View {
         Form {
-            if let w = cam.usbWarning {
+            if let w = cam.controls.usbWarning {
                 Label(w.message, systemImage: "exclamationmark.triangle")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -43,23 +42,23 @@ struct InspectorView: View {
             if showFraming {
                 fold("Framing", $framingOpen) {
                     viewRows
-                    if cam.state("pantilt") != nil, let z = cam.state("zoom"), let lo = z.min?.first,
-                       (cam.value("zoom").first ?? lo) <= lo {
+                    if cam.controls.state("pantilt") != nil, let z = cam.controls.state("zoom"), let lo = z.min?.first,
+                       (cam.controls.value("zoom").first ?? lo) <= lo {
                         footnote("Zoom in to reframe. Drag the frame to pan and tilt, or double-click to reset.")
                     }
                 }
             }
             if hasAny(imageIDs) || (showAll && !vendorControls(in: "Image").isEmpty) {
-                fold("Image", $imageOpen, reset: { cam.resetImage() }) {
+                fold("Image", $imageOpen, reset: { Task { await cam.run(.reset(.image)) } }) {
                     imageRows(imageIDs)
                     if showAll { vendorRows(vendorControls(in: "Image")) }
                 }
             }
             if hasAny(exposureRowIDs) {
-                fold("Color & Exposure", $exposureOpen, reset: { cam.resetImage() }) {
+                fold("Color & Exposure", $exposureOpen, reset: { Task { await cam.run(.reset(.image)) } }) {
                     imageRows(exposureRowIDs)
                     if showAll {
-                        if let readout = cam.autoReadout {
+                        if let readout = cam.controls.autoReadout {
                             Text(readout).font(.callout).foregroundStyle(.secondary).monospacedDigit()
                         }
                         @Bindable var zebra = cam.zebra
@@ -71,11 +70,11 @@ struct InspectorView: View {
             }
             if cam.isNonUSBCamera { noPictureControlsNote }
             if showAll, !effects.items.isEmpty { effectsSection }
-            if let presets = cam.presets { presetsSection(presets) }
-            if showAll, hasAny(advancedIDs) || cam.state("roll") != nil {
+            if let presets = cam.controls.presets { presetsSection(presets) }
+            if showAll, hasAny(advancedIDs) || cam.controls.state("roll") != nil {
                 fold("Advanced", $advanced) {
                     imageRows(advancedIDs)
-                    if let r = cam.state("roll") { slider(r) }
+                    if let r = cam.controls.state("roll") { slider(r) }
                     footnote("Rarely needed. These can easily make the image look worse.")
                 }
             }
@@ -89,7 +88,7 @@ struct InspectorView: View {
         .formStyle(.grouped)
         .onChange(of: showAll && exposureOpen, initial: true) { _, on in cam.autoReadoutVisible = on }
         .onDisappear { cam.autoReadoutVisible = false }
-        .animation(.snappy, value: cam.value("zoom"))
+        .animation(.snappy, value: cam.controls.value("zoom"))
         .animation(.snappy, value: cam.selectedFormatID)
         // Opaque on purpose: the glass inspector over dark video made text unreadable.
         .scrollContentBackground(.hidden)
@@ -100,9 +99,9 @@ struct InspectorView: View {
     private var exposureRowIDs: [String] { showAll ? Self.exposureIDs : Self.standardExposure }
 
     private var showFraming: Bool {
-        let core = ["zoom", "pantilt"].contains { cam.state($0) != nil } || cam.centerStageSupported || cam.deskViewSupported
+        let core = ["zoom", "pantilt"].contains { cam.controls.state($0) != nil } || cam.centerStageSupported || cam.deskViewSupported
         guard showAll else { return core }
-        return cam.hasViewControls || core || cam.state("focus-auto") != nil || !vendorControls(in: "Framing").isEmpty
+        return cam.controls.hasViewControls || core || cam.controls.state("focus-auto") != nil || !vendorControls(in: "Framing").isEmpty
     }
 
     // MARK: Hidden changes
@@ -110,17 +109,17 @@ struct InspectorView: View {
     /// True when a control the standard view hides differs from its default. Reads cached state only, never the device.
     private var hasHiddenChanges: Bool {
         let ids = Set(advancedIDs + Self.hiddenExtraIDs)
-        let stateChanged = cam.states.contains { st in
+        let stateChanged = cam.controls.states.contains { st in
             guard ids.contains(st.id), let def = st.def else { return false }
             // Skip values the camera drives itself while the matching auto toggle is on.
-            if st.id == "exposure" && cam.autoExposureOn() { return false }
+            if st.id == "exposure" && cam.controls.isAutoOn("ae-mode") { return false }
             if st.id == "focus" && autoOn("focus-auto") { return false }
-            return def != cam.value(st.id)
+            return def != cam.controls.value(st.id)
         }
         if stateChanged { return true }
         if cam.zebra.isEnabled { return true }
-        return cam.profileControls.contains { c in
-            guard let d = c.ui.default, let v = cam.profileValues[c.id] else { return false }
+        return cam.controls.profileControls.contains { c in
+            guard let d = c.ui.default, let v = cam.controls.profileValues[c.id] else { return false }
             return abs(v - d) > 0.0001
         }
     }
@@ -154,10 +153,10 @@ struct InspectorView: View {
     }
 
     private var advancedIDs: [String] {
-        cam.states.filter { $0.control.group == .image }.map(\.id)
+        cam.controls.states.filter { $0.control.group == .image }.map(\.id)
             .filter { !Self.basicImage.contains($0) && !Self.exposureIDs.contains($0) }
     }
-    private func hasAny(_ ids: [String]) -> Bool { ids.contains { cam.state($0) != nil } }
+    private func hasAny(_ ids: [String]) -> Bool { ids.contains { cam.controls.state($0) != nil } }
 
     /// Collapsible section whose whole header row is the click target (the native disclosure only hits the tiny chevron).
     private func fold<C: View>(_ title: String, _ open: Binding<Bool>, reset: (() -> Void)? = nil, @ViewBuilder content: () -> C) -> some View {
@@ -355,7 +354,7 @@ struct InspectorView: View {
                 Button("Export Presets…") { exportPresets(presets) }.disabled(presets.items.isEmpty)
                 Button("Import Presets…") { importPresets(presets) }
             }
-            if let lock = cam.settingsLock {
+            if let lock = cam.controls.settingsLock {
                 @Bindable var lock = lock
                 Toggle("Keep These Settings", isOn: $lock.isEnabled)
                     .help("Puts your settings back if another app, like Zoom or Teams, changes them.")
@@ -401,7 +400,7 @@ struct InspectorView: View {
 
     private var deviceSection: some View {
         fold("Device", $deviceOpen) {
-            let info = cam.deviceInfo
+            let info = cam.controls.deviceInfo
             LabeledContent("Name", value: info?.name ?? cam.currentDevice?.localizedName ?? "")
             if let s = info?.serial { LabeledContent("Serial Number") { Text(s).textSelection(.enabled) } }
             if let f = info?.firmware { LabeledContent("Firmware") { Text(f).textSelection(.enabled) } }
@@ -415,18 +414,18 @@ struct InspectorView: View {
 
     @ViewBuilder
     private var framingRow: some View {
-        let z = cam.state("zoom")
-        if let pt = cam.state("pantilt"), let lo = pt.min, let hi = pt.max, lo != hi {
+        let z = cam.controls.state("zoom")
+        if let pt = cam.controls.state("pantilt"), let lo = pt.min, let hi = pt.max, lo != hi {
             let zmin = z?.min?.first ?? 1
             let zmax = z?.max?.first ?? zmin
             FramingPad(zoomMin: zmin, zoomMax: zmax,
-                       zoom: z == nil ? zmin : cam.value("zoom").first ?? zmin,
-                       panTiltMin: lo, panTiltMax: hi, panTilt: cam.value("pantilt"),
+                       zoom: z == nil ? zmin : cam.controls.value("zoom").first ?? zmin,
+                       panTiltMin: lo, panTiltMax: hi, panTilt: cam.controls.value("pantilt"),
                        isLocked: cam.autoFraming != .off,
                        session: cam.session, mirrored: cam.mirrored,
-                       onZoom: { cam.set("zoom", [$0]) },
-                       onPanTilt: { cam.set("pantilt", $0) },
-                       onReset: { cam.resetView() })
+                       onZoom: { cam.controls.set("zoom", [$0]) },
+                       onPanTilt: { cam.controls.set("pantilt", $0) },
+                       onReset: { cam.controls.resetView() })
         } else if let z {
             slider(z)
         }
@@ -435,20 +434,20 @@ struct InspectorView: View {
     @ViewBuilder
     private var viewRows: some View {
         FramingModeControls(cam: cam, footnotes: true)
-        if cam.canAutoFrame, cam.autoFraming != .off {
+        if cam.controls.canAutoFrame, cam.autoFraming != .off {
             footnote(cam.isSubjectDetected ? "Following you. Manual framing is paused." : "Looking for a person…")
         }
         framingRow
-        if showAll, let af = cam.state("focus-auto") {
-            Toggle(af.control.name, isOn: Binding(get: { autoOn(af.id) }, set: { v in withAnimation(.snappy) { cam.set(af.id, [v ? 1 : 0]) } }))
+        if showAll, let af = cam.controls.state("focus-auto") {
+            Toggle(af.control.name, isOn: Binding(get: { autoOn(af.id) }, set: { v in withAnimation(.snappy) { cam.controls.set(af.id, [v ? 1 : 0]) } }))
                 .help("Let the camera focus by itself. Turn off to set focus manually.")
-            if let f = cam.state("focus"), !autoOn("focus-auto") { slider(f) }
+            if let f = cam.controls.state("focus"), !autoOn("focus-auto") { slider(f) }
         }
         if showAll {
             vendorRows(vendorControls(in: "Framing"))
         }
-        if showAll, cam.hasViewControls {
-            Button("Reset View") { cam.resetView() }
+        if showAll, cam.controls.hasViewControls {
+            Button("Reset View") { cam.controls.resetView() }
                 .help("Return zoom and framing to the full field of view.")
         }
     }
@@ -456,7 +455,7 @@ struct InspectorView: View {
     // MARK: Image
 
     private func imageRows(_ ids: [String]) -> some View {
-        ForEach(ids.compactMap { cam.state($0) }.filter(imageVisible)) { st in
+        ForEach(ids.compactMap { cam.controls.state($0) }.filter(imageVisible)) { st in
             imageRow(st)
         }
     }
@@ -464,7 +463,7 @@ struct InspectorView: View {
     private func imageVisible(_ st: UVCControlState) -> Bool {
         switch st.id {
         case "wb-temp": !autoOn("wb-auto")
-        case "exposure": !cam.autoExposureOn()
+        case "exposure": !cam.controls.isAutoOn("ae-mode")
         default: true
         }
     }
@@ -472,19 +471,19 @@ struct InspectorView: View {
     @ViewBuilder
     private func imageRow(_ st: UVCControlState) -> some View {
         if st.id == "ae-mode" {
-            Toggle(st.control.name, isOn: Binding(get: { cam.autoExposureOn() }, set: { v in withAnimation(.snappy) { cam.setAutoExposure(v) } }))
+            Toggle(st.control.name, isOn: Binding(get: { cam.controls.isAutoOn("ae-mode") }, set: { v in withAnimation(.snappy) { cam.controls.setAuto("ae-mode", v) } }))
                 .help(helpText(st.id))
         } else {
             switch st.control.widget {
             case .slider:
                 slider(st)
             case .toggle:
-                Toggle(st.control.name, isOn: Binding(get: { autoOn(st.id) }, set: { v in withAnimation(.snappy) { cam.set(st.id, [v ? 1 : 0]) } }))
+                Toggle(st.control.name, isOn: Binding(get: { autoOn(st.id) }, set: { v in withAnimation(.snappy) { cam.controls.set(st.id, [v ? 1 : 0]) } }))
                     .help(helpText(st.id))
             case .picker(let opts):
                 let hi = st.max?.first ?? Int.max, lo = st.min?.first ?? Int.min
                 Picker(st.id == "powerline" ? "Anti-Flicker" : st.control.name,
-                       selection: Binding(get: { cam.value(st.id).first ?? 0 }, set: { cam.set(st.id, [$0]) })) {
+                       selection: Binding(get: { cam.controls.value(st.id).first ?? 0 }, set: { cam.controls.set(st.id, [$0]) })) {
                     ForEach(opts.filter { (lo ... hi).contains($0.value) }, id: \.value) { Text($0.label).tag($0.value) }
                 }
                 .help(helpText(st.id))
@@ -502,12 +501,12 @@ struct InspectorView: View {
     private static let builtInSections: Set<String> = ["framing", "image"]
 
     private func vendorControls(in section: String) -> [ProfileControl] {
-        cam.profileControls.filter { $0.section.lowercased() == section.lowercased() }
+        cam.controls.profileControls.filter { $0.section.lowercased() == section.lowercased() }
     }
 
     private var vendorGroups: [(String, [ProfileControl])] {
         var order: [String] = [], by: [String: [ProfileControl]] = [:]
-        for c in cam.profileControls where !Self.builtInSections.contains(c.section.lowercased()) {
+        for c in cam.controls.profileControls where !Self.builtInSections.contains(c.section.lowercased()) {
             let key = c.section.lowercased()
             if by[key] == nil { order.append(c.section) }
             by[key, default: []].append(c)
@@ -532,24 +531,24 @@ struct InspectorView: View {
 
     private func vendorRows(_ controls: [ProfileControl]) -> some View {
         ForEach(controls) { c in
-            let enabled = cam.isProfileControlEnabled(c.id)
+            let enabled = cam.controls.isProfileControlEnabled(c.id)
             Group {
                 switch c.ui.kind {
                 case .toggle:
-                    Toggle(c.title, isOn: Binding(get: { (cam.profileValues[c.id] ?? 0) != 0 },
-                                                  set: { v in withAnimation(.snappy) { cam.setProfileValue(c.id, v ? 1 : 0) } }))
+                    Toggle(c.title, isOn: Binding(get: { (cam.controls.profileValues[c.id] ?? 0) != 0 },
+                                                  set: { v in withAnimation(.snappy) { cam.controls.setProfileValue(c.id, v ? 1 : 0) } }))
                 case .picker:
-                    Picker(c.title, selection: Binding(get: { Int((cam.profileValues[c.id] ?? 0).rounded()) },
-                                                       set: { v in withAnimation(.snappy) { cam.setProfileValue(c.id, Double(v)) } })) {
+                    Picker(c.title, selection: Binding(get: { Int((cam.controls.profileValues[c.id] ?? 0).rounded()) },
+                                                       set: { v in withAnimation(.snappy) { cam.controls.setProfileValue(c.id, Double(v)) } })) {
                         ForEach(c.ui.options ?? [], id: \.value) { Text($0.label).tag($0.value) }
                     }
                 case .slider:
                     if let lo = c.ui.min, let hi = c.ui.max, hi > lo {
-                        let value = Binding(get: { cam.profileValues[c.id] ?? c.ui.default ?? lo },
-                                            set: { cam.setProfileValue(c.id, $0) })
+                        let value = Binding(get: { cam.controls.profileValues[c.id] ?? c.ui.default ?? lo },
+                                            set: { cam.controls.setProfileValue(c.id, $0) })
                         sliderRow(name: c.title, valueText: c.formatDisplay(value.wrappedValue),
                                   value: value, range: lo ... hi, step: c.ui.step ?? 1,
-                                  onReset: { if let d = c.ui.default { cam.setProfileValue(c.id, d) } })
+                                  onReset: { if let d = c.ui.default { cam.controls.setProfileValue(c.id, d) } })
                     }
                 }
             }
@@ -564,17 +563,17 @@ struct InspectorView: View {
         Text(text).font(.footnote).foregroundStyle(.secondary)
     }
 
-    private func autoOn(_ id: String) -> Bool { (cam.value(id).first ?? 0) != 0 }
+    private func autoOn(_ id: String) -> Bool { (cam.controls.value(id).first ?? 0) != 0 }
 
     @ViewBuilder
     private func slider(_ st: UVCControlState, disabled: Bool = false) -> some View {
         if let lo = st.min?.first, let hi = st.max?.first, hi > lo {
-            let v = cam.value(st.id).first ?? lo
+            let v = cam.controls.value(st.id).first ?? lo
             sliderRow(name: st.control.name, valueText: st.id == "wb-temp" ? "\(v) K" : "\(v)",
-                      value: Binding(get: { Double(cam.value(st.id).first ?? lo) }, set: { cam.set(st.id, [Int($0.rounded())]) }),
+                      value: Binding(get: { Double(cam.controls.value(st.id).first ?? lo) }, set: { cam.controls.set(st.id, [Int($0.rounded())]) }),
                       range: Double(lo) ... Double(hi), step: 1,
-                      isModified: st.def.map { $0 != cam.value(st.id) } ?? false,
-                      onReset: { cam.reset(st.id) })
+                      isModified: st.def.map { $0 != cam.controls.value(st.id) } ?? false,
+                      onReset: { cam.controls.reset(st.id) })
                 .disabled(disabled || !st.canSet)
                 .help(helpText(st.id))
         }

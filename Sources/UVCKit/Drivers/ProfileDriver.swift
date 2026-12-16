@@ -24,14 +24,48 @@ public struct ProfileDriver: CameraDriver {
     }
 }
 
-final class ProfileControls: ProfileControlsCapability, @unchecked Sendable {
-    let dev: UVCDevice
-    let profile: DeviceProfile
-    let controls: [ProfileControl]
-    init(_ dev: UVCDevice, profile: DeviceProfile) {
+/// A device's profile controls: the ones whose extension unit its descriptor has.
+public final class ProfileControls: ProfileControlsCapability, @unchecked Sendable {
+    public let profile: DeviceProfile
+    public let controls: [ProfileControl]
+    private let dev: UVCDevice
+
+    public init(_ dev: UVCDevice, profile: DeviceProfile) {
         self.dev = dev; self.profile = profile
         controls = profile.controls.filter { dev.unitID(forGUID: profile.guid(for: $0.unit)) != nil }
     }
-    func read(_ c: ProfileControl) throws -> Int { try dev.readProfile(c) }
-    func write(_ c: ProfileControl, wire: Int) throws { try dev.writeProfile(c, wire: wire) }
+
+    /// Reads one control; returns the normalized wire value.
+    public func read(_ c: ProfileControl) throws -> Int {
+        let (u, sel) = try address(c)
+        let b = try dev.transport.get(unit: u, selector: sel, length: length(c, unit: u, selector: sel))
+        guard let v = c.encoding.decode(b) else { throw UVCError.io(-1) }
+        return c.normalize(v)
+    }
+
+    /// Writes one control from a wire value, as read-modify-write when the profile asks for it.
+    public func write(_ c: ProfileControl, wire: Int) throws {
+        let (u, sel) = try address(c)
+        let encode = { (current: [UInt8]?) throws -> [UInt8] in
+            guard let data = c.encoding.encode(c.normalize(wire), current: current) else { throw UVCError.io(-1) }
+            return data
+        }
+        if c.needsReadModifyWrite {
+            // readModifyWrite rejects a short read, so a device-sized buffer never goes back truncated.
+            try dev.transport.readModifyWrite(unit: u, selector: sel, length: length(c, unit: u, selector: sel), encode)
+        } else {
+            try dev.transport.set(unit: u, selector: sel, data: encode(nil))
+        }
+    }
+
+    private func address(_ c: ProfileControl) throws -> (unit: UInt8, selector: UInt8) {
+        guard let u = dev.unitID(forGUID: profile.guid(for: c.unit)) else { throw UVCError.noUnit(c.id) }
+        return (u, UInt8(c.selector))
+    }
+
+    /// The encoding's fixed size, or GET_LEN when the device decides.
+    private func length(_ c: ProfileControl, unit u: UInt8, selector sel: UInt8) throws -> Int {
+        if let n = c.encoding.size { return n }
+        return try dev.transport.length(unit: u, selector: sel)
+    }
 }

@@ -5,7 +5,7 @@ final class CameraSettingsTests: XCTestCase {
     func sample() -> CameraSettings {
         CameraSettings(standard: ["brightness": [10], "wb-auto": [1], "zoom": [200], "pantilt": [5, -5]],
                        profile: ["ev": 0.5, "aeMode": 1],
-                       format: .init(width: 1920, height: 1080, fps: 30), autoFraming: "track")
+                       format: .init(width: 1920, height: 1080, fps: 30))
     }
 
     func testCodableRoundTrip() throws {
@@ -15,7 +15,6 @@ final class CameraSettingsTests: XCTestCase {
         let back = try JSONDecoder().decode(CameraSettings.self, from: JSONEncoder().encode(s))
         XCTAssertEqual(back, s)
         let bare = try JSONDecoder().decode(CameraSettings.self, from: JSONEncoder().encode(CameraSettings()))
-        XCTAssertNil(bare.autoFraming)
     }
 
     func testApplyWritesOnlyChanges() {

@@ -94,7 +94,7 @@ final class AutoFramer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
 
     /// Per-device geometry: Reframe travel (nil = zoom-only framing), applied on the framer queue.
     func configureGeometry(travel: ReframeTravel?) {
-        lock.lock(); pendingTuning = ReframeUnits.tuning(travel: travel); needsReset = true; lock.unlock()
+        lock.lock(); pendingTuning = .init(travel: travel); needsReset = true; lock.unlock()
     }
 
     func update(ptz: PTZ, ranges: PTZRanges?) {
@@ -119,8 +119,9 @@ final class AutoFramer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             for w in waiters { w.resume(pb.flatMap { Self.image(from: $0, maxSide: w.maxSide) }) }
             updateConnection()
         }
-        zebra?.process(sampleBuffer: sb)
-        guard let mode, !paused, let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+        guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+        zebra?.process(pb)
+        guard let mode, !paused else { return }
         if reset { engine.reset() }
         let t = CMSampleBufferGetPresentationTimeStamp(sb).seconds
         guard let step = engine.process(pb, time: t.isFinite ? t : CACurrentMediaTime(), current: ptz, ranges: ranges, mode: mode) else { return }

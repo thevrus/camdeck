@@ -18,7 +18,6 @@ struct CamdeckApp: App {
         URLCommandHandler.shared.cam = c
     }
 
-    /// Red dot on the Dock icon and a filled menu bar glyph while the camera is on.
     private func setLive(_ on: Bool) {
         live = on
         NSApp.dockTile.badgeLabel = on ? "●" : nil
@@ -35,7 +34,7 @@ struct CamdeckApp: App {
             CommandGroup(after: .appInfo) { CheckForUpdatesButton() }
             CommandMenu("Camera") {
                 @Bindable var cam = cam
-                Button("Reset View") { cam.resetView() }
+                Button("Reset View") { cam.controls.resetView() }
                     .keyboardShortcut("r")
                 Toggle("Mirror Preview", isOn: $cam.mirrored)
                     .keyboardShortcut("m", modifiers: [.command, .option])
@@ -55,20 +54,20 @@ struct CamdeckApp: App {
                         .disabled(cam.lookUndo == nil)
                     Divider()
                 }
-                Button("Zoom In") { cam.stepZoom(1) }
+                Button("Zoom In") { cam.controls.stepZoom(1) }
                     .keyboardShortcut("+", modifiers: .command)
-                Button("Zoom Out") { cam.stepZoom(-1) }
+                Button("Zoom Out") { cam.controls.stepZoom(-1) }
                     .keyboardShortcut("-", modifiers: .command)
                 FramingModeControls(cam: cam)
                 Divider()
                 Button("Save Preset") { cam.quickSavePreset() }
                     .keyboardShortcut("s")
-                    .disabled(cam.presets == nil)
+                    .disabled(cam.controls.presets == nil)
                 PresetMenuItems(cam: cam, shortcuts: true)
                 Divider()
                 @Bindable var zebra = cam.zebra
                 Toggle("Show Clipping", isOn: $zebra.isEnabled)
-                Button("Reset Image & Color") { cam.resetImage() }
+                Button("Reset Image & Color") { Task { await cam.run(.reset(.image)) } }
                     .keyboardShortcut("r", modifiers: [.command, .option])
                     .disabled(cam.currentDevice == nil)
                 Button("Reset All Settings…") { cam.confirmingReset = true }
@@ -86,7 +85,7 @@ struct CamdeckApp: App {
             InspectorCommands()
             CommandGroup(after: .help) {
                 Button("Report Your Camera…") { Task { await cam.reportCamera() } }
-                .disabled(!cam.hasUVC)
+                .disabled(cam.controls.device == nil)
                 .help("Copies a report of your camera's controls and opens a GitHub issue to paste it into.")
             }
         }
@@ -101,7 +100,7 @@ struct CamdeckApp: App {
                 ForEach(cam.cameras, id: \.uniqueID) { Text($0.localizedName).tag(Optional($0.uniqueID)) }
             }
             Toggle("Mirror Preview", isOn: $cam.mirrored)
-            Button("Reset View") { cam.resetView() }
+            Button("Reset View") { cam.controls.resetView() }
             FramingModeControls(cam: cam)
             Divider()
             PresetMenuItems(cam: cam, shortcuts: false)
@@ -147,7 +146,7 @@ struct FramingModeControls: View {
             Button("Desk View…") { cam.openDeskView() }
                 .help("Opens Apple's Desk View, which shows your desk from above in its own window.")
         }
-        if cam.canAutoFrame {
+        if cam.controls.canAutoFrame {
             Picker("Auto Framing", selection: $cam.autoFraming) {
                 ForEach(AutoFramingMode.allCases) { Text($0.title).tag($0) }
             }
@@ -160,18 +159,17 @@ struct FramingModeControls: View {
     }
 }
 
-/// Presets (first five on ⌘1…⌘5 in the main menu) plus the settings lock.
 private struct PresetMenuItems: View {
     var cam: CameraController
     var shortcuts: Bool
     var body: some View {
-        if let presets = cam.presets, !presets.items.isEmpty {
+        if let presets = cam.controls.presets, !presets.items.isEmpty {
             ForEach(Array(presets.items.enumerated()), id: \.element.id) { i, p in
                 Button(p.name) { presets.apply(p.id) }
                     .keyboardShortcut(shortcuts && i < 5 ? KeyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command) : nil)
             }
         }
-        if let lock = cam.settingsLock {
+        if let lock = cam.controls.settingsLock {
             @Bindable var lock = lock
             Toggle("Keep These Settings", isOn: $lock.isEnabled)
         }
@@ -201,7 +199,7 @@ private struct PresetMenuItems: View {
         hotkeysOn = on
         guard on else { hotkeys.disable(); return }
         hotkeys.enable { index in
-            URLCommandHandler.shared.enqueue(index == 0 ? .resetView : .preset("\(index)"))
+            URLCommandHandler.shared.enqueue(URLCommand(command: index == 0 ? .reset(.view) : .preset("\(index)"), camera: nil))
         }
     }
 }

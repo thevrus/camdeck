@@ -19,51 +19,40 @@ final class URLCommandHandler {
                 Self.log.error("Ignoring unrecognized URL: \(url.absoluteString, privacy: .public)")
                 continue
             }
-            enqueue(parsed.command, camera: parsed.camera)
+            enqueue(parsed)
         }
     }
 
     /// Entry point for URLs, Shortcuts actions and global hotkeys alike.
-    func enqueue(_ command: URLCommand, camera: String? = nil) {
+    func enqueue(_ command: URLCommand) {
         let previous = queue
-        queue = Task { await previous?.value; await run(command, camera: camera) }
+        queue = Task { await previous?.value; await run(command) }
     }
 
-    private func run(_ command: URLCommand, camera: String?) async {
+    private func run(_ parsed: URLCommand) async {
         guard let cam else { return }
         cam.start() // idempotent; the window may never have appeared
-        var target = camera
-        if case .camera(let name) = command { target = name }
-        if let target, !(await selectCamera(target, on: cam)) {
+        if let target = parsed.camera, !(await selectCamera(target, on: cam)) {
             return fail(cam, "Camera not found: \(target)")
         }
-        guard await waitForCamera(cam), let store = cam.presets else { return fail(cam, "No camera available") }
-        switch command {
-        case .camera:
+        guard await waitForCamera(cam), let store = cam.controls.presets else { return fail(cam, "No camera available") }
+        switch parsed.command {
+        case nil:
             cam.showToast(cam.currentDevice?.localizedName ?? "Camera selected")
-        case .resetView:
-            cam.resetView()
+        case .reset(.view):
+            cam.controls.resetView()
             cam.showToast("View reset")
-        case .resetImage:
-            cam.resetImage()
-        case .reset:
-            cam.restoreDefaults()
-        case .lock(let on):
-            guard let lock = cam.settingsLock else { return fail(cam, "No camera available") }
+        case .keepSettings(let on):
+            guard let lock = cam.controls.settingsLock else { return fail(cam, "No camera available") }
             lock.isEnabled = on
             cam.showToast(on ? "Settings locked" : "Settings unlocked")
         case .preset(let name):
-            guard let preset = Self.match(name, in: store.items) else { return fail(cam, "No preset named \(name)") }
+            guard let preset = store.find(name, fuzzy: false) else { return fail(cam, "No preset named \(name)") }
             store.apply(preset.id)
             cam.showToast("Applied \(preset.name)")
+        default:
+            if let command = parsed.command { cam.showToast(await cam.perform(command)) }
         }
-    }
-
-    /// Case-insensitive name first, then a 1-based index when the text is numeric.
-    private static func match(_ name: String, in items: [Preset]) -> Preset? {
-        if let p = items.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) { return p }
-        if let i = Int(name), items.indices.contains(i - 1) { return items[i - 1] }
-        return nil
     }
 
     private func selectCamera(_ query: String, on cam: CameraController) async -> Bool {
@@ -85,7 +74,7 @@ final class URLCommandHandler {
     /// Waits up to ~3 s for the selected camera to attach (presets and lock exist once it has).
     private func waitForCamera(_ cam: CameraController) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(3)
-        while cam.currentDevice == nil || cam.presets == nil {
+        while cam.currentDevice == nil || cam.controls.presets == nil {
             if ContinuousClock.now >= deadline { return false }
             try? await Task.sleep(for: .milliseconds(100))
         }

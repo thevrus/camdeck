@@ -36,10 +36,9 @@ final class DescriptorTests: XCTestCase {
     }
 
     func testPanTiltCodec() {
-        let c = UVCControl.panTiltControl
-        let bytes = c.encode([-36000, 72000])
-        XCTAssertEqual(bytes.count, 8)
-        XCTAssertEqual(c.decode(bytes), [-36000, 72000])
+        let c = UVCControl.panTilt
+        XCTAssertEqual(c.encode([-36000, 72000]), [0x60, 0x73, 0xFF, 0xFF, 0x40, 0x19, 0x01, 0x00])
+        XCTAssertEqual(c.decode([0x60, 0x73, 0xFF, 0xFF, 0x40, 0x19, 0x01, 0x00]), [-36000, 72000])
     }
 
 }

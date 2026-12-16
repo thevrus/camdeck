@@ -88,13 +88,12 @@ final class ProfileTests: XCTestCase {
     func testForbiddenSelectorGuard() throws {
         let t = try topology()
         let xu9 = try XCTUnwrap(t.extensionUnits.first { $0.guid == "faf1672d-b71b-4793-8c91-7b1c9b7f95f8" })
-        XCTAssertTrue(try link().isForbidden(unitGUID: xu9.guid, selector: 17))
-        XCTAssertThrowsError(try UVCDevice.guardWrite(topology: t, unit: xu9.id, selector: 17)) { e in
+        XCTAssertThrowsError(try UVCTransport.guardWrite(topology: t, forbidden: DriverRegistry.allForbiddenSelectors, unit: xu9.id, selector: 17)) { e in
             guard case UVCError.forbidden = e else { return XCTFail("wrong error \(e)") }
         }
-        XCTAssertNoThrow(try UVCDevice.guardWrite(topology: t, unit: xu9.id, selector: 27))
+        XCTAssertNoThrow(try UVCTransport.guardWrite(topology: t, forbidden: DriverRegistry.allForbiddenSelectors, unit: xu9.id, selector: 27))
         // Standard units are never extension units, so they pass.
-        XCTAssertNoThrow(try UVCDevice.guardWrite(topology: t, unit: 5, selector: 17))
+        XCTAssertNoThrow(try UVCTransport.guardWrite(topology: t, forbidden: DriverRegistry.allForbiddenSelectors, unit: 5, selector: 17))
     }
 
     func testNaturalDefaultsDecode() throws {
