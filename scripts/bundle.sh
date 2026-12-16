@@ -77,7 +77,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
         <key>CFBundleURLSchemes</key><array><string>camdeck</string></array>
     </dict></array>
     <key>NSCameraUsageDescription</key><string>Camdeck shows a live preview of your camera and adjusts its controls.</string>
-    <key>NSMicrophoneUsageDescription</key><string>Camdeck records sound with the videos you record.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Camdeck records sound with the videos you record, and listens so the prompter can follow your voice.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>The prompter recognizes your speech on this Mac to keep the line where you are reading. Nothing is sent anywhere.</string>
 </dict>
 </plist>
 PLIST

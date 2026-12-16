@@ -7,6 +7,7 @@ struct CamdeckApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var cam: CameraController
     private var effects: VideoEffects { .shared }
+    private var prompter: Prompter { .shared }
     @AppStorage("showAllControls") private var showAll = false
     @AppStorage("showInMenuBar") private var showMenuBar = true
     @State private var live = false
@@ -78,6 +79,9 @@ struct CamdeckApp: App {
                     .keyboardShortcut("a", modifiers: [.command, .shift])
                 Divider()
                 Button("Video Effects…") { effects.openSystemPanel() }
+                Button(prompter.isReading ? "Hide Prompter" : "Prompter…") { prompter.toggle() }
+                    .keyboardShortcut("p", modifiers: [.command, .option])
+                    .help("Shows a few words under the camera. They change in place, so your eyes stay near the lens.")
             }
             InspectorCommands()
             CommandGroup(after: .help) {
@@ -103,6 +107,7 @@ struct CamdeckApp: App {
             PresetMenuItems(cam: cam, shortcuts: false)
             Divider()
             Button("Video Effects…") { effects.openSystemPanel() }
+            Button(prompter.isReading ? "Hide Prompter" : "Prompter…") { prompter.toggle() }
             Divider()
             OpenMainWindowButton()
             CheckForUpdatesButton()
